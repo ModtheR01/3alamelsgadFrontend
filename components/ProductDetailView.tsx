@@ -11,6 +11,7 @@ import { BRAND_CONFIG, ArawalWidth, ArawalSelection } from '@/lib/brandConfig';
 import { Product, ProductFinish, ProductColor, ProductSize } from '@/types';
 import { BackendColor } from '@/types/product';
 import Image from '@/components/SafeImage';
+import { resolveActiveOfferForProduct } from '@/lib/offerUtils';
 import {
   ArrowLeft,
   ArrowRight,
@@ -41,6 +42,7 @@ export default function ProductDetailView() {
     addToCart,
     categories,
     subcategories,
+    offers,
     settings,
     isCatalogLoading,
   } = useToccoStore();
@@ -240,19 +242,19 @@ export default function ProductDetailView() {
     500;
   const arawalCalculatedTotal = Math.round(unitPricePerMeter * arawalLengthMeters);
 
-  const effectiveUnitPrice = isArawalProduct
+  let calculatedUnit = isArawalProduct
     ? arawalCalculatedTotal
     : (selectedSize?.price !== undefined
         ? selectedSize.price
         : (product.price || 0) + (selectedSize?.priceDelta || 0));
 
-  const effectiveOriginalPrice = isArawalProduct
+  let calculatedOriginal = isArawalProduct
     ? undefined
     : (selectedSize?.originalPrice !== undefined
         ? selectedSize.originalPrice
         : (!product.sizes || product.sizes.length === 0 ? product.originalPrice : undefined));
 
-  const discountPct = isArawalProduct
+  let calculatedDiscountPct = isArawalProduct
     ? 0
     : (selectedSize?.originalPrice && selectedSize.price && selectedSize.originalPrice > selectedSize.price
         ? (selectedSize.discountPercentage && selectedSize.discountPercentage > 0
@@ -265,6 +267,23 @@ export default function ProductDetailView() {
                 ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
                 : 0)
             : 0));
+
+  // Fallback to active offer if not already discounted
+  if (!isArawalProduct && (!calculatedOriginal || calculatedDiscountPct === 0)) {
+    const activeOfferMatch = resolveActiveOfferForProduct(product, offers);
+    if (activeOfferMatch && activeOfferMatch.discountPercentage > 0 && calculatedUnit > 0) {
+      calculatedDiscountPct = activeOfferMatch.discountPercentage;
+      calculatedOriginal = calculatedUnit;
+      calculatedUnit = Math.max(0, Math.round(calculatedUnit * (1 - calculatedDiscountPct / 100)));
+    }
+  }
+
+  const effectiveUnitPrice = calculatedUnit;
+  const effectiveOriginalPrice = calculatedOriginal;
+  const discountPct = calculatedDiscountPct;
+  const savingsPerUnit = effectiveOriginalPrice && effectiveOriginalPrice > effectiveUnitPrice
+    ? (effectiveOriginalPrice - effectiveUnitPrice)
+    : 0;
 
   const totalCalculatedPrice = effectiveUnitPrice * quantity;
 
@@ -541,23 +560,46 @@ ${localizedColorName ? `اللون: ${localizedColorName}\n` : ''}${selectedSize
                     </p>
                   </div>
                 ) : (
-                  <div className="flex items-baseline gap-2.5 flex-wrap">
-                    <span className="text-3xl font-extrabold text-[#251811]">
-                      {effectiveUnitPrice.toLocaleString()}
-                    </span>
-                    <span className="text-base font-semibold text-[#665448]">
-                      {t('جنيه مصري', 'EGP')}
-                    </span>
-                    {effectiveOriginalPrice && effectiveOriginalPrice > effectiveUnitPrice && (
-                      <span className="text-base text-[#A09386] line-through font-normal">
-                        {effectiveOriginalPrice.toLocaleString()} {t('ج.م', 'EGP')}
+                  <div className="space-y-2">
+                    <div className="flex items-baseline gap-2.5 flex-wrap">
+                      <span className="text-3xl font-extrabold text-[#251811]">
+                        {effectiveUnitPrice.toLocaleString()}
                       </span>
+                      <span className="text-base font-semibold text-[#665448]">
+                        {t('جنيه مصري', 'EGP')}
+                      </span>
+                      {effectiveOriginalPrice && effectiveOriginalPrice > effectiveUnitPrice && (
+                        <span className="text-base text-[#A09386] line-through font-normal">
+                          {effectiveOriginalPrice.toLocaleString()} {t('ج.م', 'EGP')}
+                        </span>
+                      )}
+                      {discountPct > 0 ? (
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#94622D] text-white text-xs font-bold shadow-xs flex items-center gap-1 select-none">
+                          <span>-{discountPct}%</span>
+                          <span className="text-[10px] font-normal">{t('خصم', 'OFF')}</span>
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {/* Customer Savings Highlight */}
+                    {savingsPerUnit > 0 && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#94622D]/10 text-[#94622D] text-xs font-bold border border-[#94622D]/20">
+                          <Sparkles className="w-3.5 h-3.5 text-[#94622D]" />
+                          <span>
+                            {quantity > 1
+                              ? t(
+                                  `وفّر ${(savingsPerUnit * quantity).toLocaleString()} ج.م إجمالاً (${savingsPerUnit.toLocaleString()} ج.م للقطعة)`,
+                                  `Save ${(savingsPerUnit * quantity).toLocaleString()} EGP in total (${savingsPerUnit.toLocaleString()} EGP each)`
+                                )
+                              : t(
+                                  `وفّر ${savingsPerUnit.toLocaleString()} ج.م عند الطلب الآن`,
+                                  `Save ${savingsPerUnit.toLocaleString()} EGP when ordering now`
+                                )}
+                          </span>
+                        </span>
+                      </div>
                     )}
-                    {discountPct > 0 ? (
-                      <span className="px-2 py-0.5 rounded-full bg-[#94622D] text-white text-xs font-bold">
-                        {t('خصم', 'Save')} {discountPct}%
-                      </span>
-                    ) : null}
                   </div>
                 )}
               </div>
@@ -748,18 +790,32 @@ ${localizedColorName ? `اللون: ${localizedColorName}\n` : ''}${selectedSize
                     >
                       <div className="flex items-center justify-between gap-1">
                         <div className="font-bold">{s.name}</div>
-                        {s.price !== undefined && (
-                          <div className="flex items-center gap-1.5 font-bold text-[#A27B5C]">
-                            {s.originalPrice && s.originalPrice > s.price && (
-                              <span className="line-through text-[10px] text-[#A09386] font-normal">
-                                {s.originalPrice.toLocaleString()} {t('ج.م', 'EGP')}
+                        {s.price !== undefined && (() => {
+                          const sizeOfferMatch = (!s.originalPrice || s.originalPrice <= s.price)
+                            ? resolveActiveOfferForProduct(product, offers)
+                            : null;
+                          const effectiveSizePrice = sizeOfferMatch && sizeOfferMatch.discountPercentage > 0
+                            ? Math.max(0, Math.round(s.price * (1 - sizeOfferMatch.discountPercentage / 100)))
+                            : s.price;
+                          const effectiveSizeOrig = s.originalPrice && s.originalPrice > s.price
+                            ? s.originalPrice
+                            : sizeOfferMatch && sizeOfferMatch.discountPercentage > 0
+                            ? s.price
+                            : undefined;
+
+                          return (
+                            <div className="flex items-center gap-1.5 font-bold text-[#A27B5C]">
+                              {effectiveSizeOrig && effectiveSizeOrig > effectiveSizePrice && (
+                                <span className="line-through text-[10px] text-[#A09386] font-normal">
+                                  {effectiveSizeOrig.toLocaleString()} {t('ج.م', 'EGP')}
+                                </span>
+                              )}
+                              <span>
+                                {effectiveSizePrice.toLocaleString()} {t('ج.م', 'EGP')}
                               </span>
-                            )}
-                            <span>
-                              {s.price.toLocaleString()} {t('ج.م', 'EGP')}
-                            </span>
-                          </div>
-                        )}
+                            </div>
+                          );
+                        })()}
                       </div>
                       <div className="text-[11px] text-[#8A796B]">{s.dimensions}</div>
                     </button>

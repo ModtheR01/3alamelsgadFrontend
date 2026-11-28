@@ -8,6 +8,7 @@ import { BackendOffer } from '@/types/offer';
 import { offerService } from '@/lib/api/services/offerService';
 import Image from '@/components/SafeImage';
 import { ProductCardImage } from '@/components/ProductCardImage';
+import { calculateProductPricing } from '@/lib/offerUtils';
 
 export default function NewArrivalSection() {
   const { products, categories, subcategories, navigateTo, addToCart, isCatalogLoading } = useToccoStore();
@@ -72,7 +73,6 @@ export default function NewArrivalSection() {
   // Helper to determine discount details for a product
   const getProductDiscount = useCallback(
     (product: Product) => {
-      // 1. Direct product discount data on product itself (price is final discounted price, originalPrice is base price)
       if (product.originalPrice && product.originalPrice > product.price) {
         const pct = product.discountPercentage && product.discountPercentage > 0
           ? Math.round(product.discountPercentage)
@@ -85,40 +85,15 @@ export default function NewArrivalSection() {
         };
       }
 
-      // If product has discountPercentage and price > 0, but originalPrice is missing
-      if (product.discountPercentage && product.discountPercentage > 0 && product.price > 0) {
-        const origPrice = Math.round(product.price / (1 - product.discountPercentage / 100));
+      const pricing = calculateProductPricing(product, offers);
+      if (pricing.hasDiscount) {
         return {
           hasDiscount: true,
-          percentage: Math.round(product.discountPercentage),
-          originalPrice: origPrice,
-          currentPrice: product.price,
+          percentage: pricing.discountPercentage,
+          originalPrice: pricing.originalPrice || product.price,
+          currentPrice: pricing.finalPrice,
         };
       }
-
-      // 2. Check active backend percentage offers ONLY if the product does not have direct discount data
-      const now = new Date();
-      const matchingOffer = offers.find(
-        (o) =>
-          o.is_active &&
-          (!o.starts_at || new Date(o.starts_at) <= now) &&
-          (!o.ends_at || new Date(o.ends_at) >= now) &&
-          (o.offer_type === 'PERCENTAGE' || (o as any).type === 'PERCENTAGE') &&
-          ((o.products || []).some((op) => String(op.product_id) === String(product.id) || String(op.id) === String(product.id)) ||
-            ((o as any).offer_products || []).some((op: any) => String(op.product_id) === String(product.id)))
-      );
-      if (matchingOffer && matchingOffer.percentage) {
-        const pct = Math.round(Number(matchingOffer.percentage));
-        if (pct > 0 && pct < 100 && product.price > 0) {
-          return {
-            hasDiscount: true,
-            percentage: pct,
-            originalPrice: product.price,
-            currentPrice: Math.round(product.price * (1 - pct / 100)),
-          };
-        }
-      }
-
       return {
         hasDiscount: false,
         percentage: 0,

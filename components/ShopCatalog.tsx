@@ -9,6 +9,7 @@ import { Product } from '@/types';
 import { BackendOffer } from '@/types/offer';
 import SafeImage from '@/components/SafeImage';
 import { ProductCardImage } from '@/components/ProductCardImage';
+import { calculateProductPricing, isOfferActive } from '@/lib/offerUtils';
 import {
   Search,
   Ruler,
@@ -55,7 +56,7 @@ export default function ShopCatalog() {
   const [showAllCategoryProducts, setShowAllCategoryProducts] = useState<boolean>(false);
   const [arawalOnlyFilter, setArawalOnlyFilter] = useState<boolean>(false);
   const [offersOnlyFilter, setOffersOnlyFilter] = useState<boolean>(false);
-  const [sortBy, setSortBy] = useState<'featured' | 'newest' | 'price-asc' | 'price-desc'>('featured');
+  const [sortBy, setSortBy] = useState<'featured' | 'newest' | 'price-asc' | 'price-desc' | 'discount-desc'>('featured');
 
   // Backend Offers state for catalog
   const [offers, setOffers] = useState<BackendOffer[]>([]);
@@ -174,75 +175,13 @@ export default function ShopCatalog() {
   // Filter valid active offers
   const activeOffers = useMemo(() => {
     const now = new Date();
-    return offers.filter((o) => {
-      if (!o.is_active) return false;
-      if (o.starts_at && new Date(o.starts_at) > now) return false;
-      if (o.ends_at && new Date(o.ends_at) < now) return false;
-      return true;
-    });
+    return offers.filter((o) => isOfferActive(o, now));
   }, [offers]);
-
-  // Set of product IDs currently enrolled in active offers
-  const offerProductIds = useMemo(() => {
-    const ids = new Set<number>();
-    activeOffers.forEach((o) => {
-      (o.products || []).forEach((p) => ids.add(p.product_id));
-    });
-    return ids;
-  }, [activeOffers]);
 
   // Helper to determine discount and final price for a product
   const getProductPricing = useCallback(
     (product: Product) => {
-      // 1. Direct discount data on product itself (price is final discounted price, originalPrice is base price)
-      if (product.originalPrice && product.originalPrice > product.price) {
-        const pct = product.discountPercentage && product.discountPercentage > 0
-          ? Math.round(product.discountPercentage)
-          : Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100);
-        return {
-          hasDiscount: true,
-          finalPrice: product.price,
-          originalPrice: product.originalPrice,
-          discountPercentage: pct,
-        };
-      }
-
-      // If product has discountPercentage and price > 0, but originalPrice is missing
-      if (product.discountPercentage && product.discountPercentage > 0 && product.price > 0) {
-        const origPrice = Math.round(product.price / (1 - product.discountPercentage / 100));
-        return {
-          hasDiscount: true,
-          finalPrice: product.price,
-          originalPrice: origPrice,
-          discountPercentage: Math.round(product.discountPercentage),
-        };
-      }
-
-      // 2. Active backend percentage offers
-      const matchingOffer = activeOffers.find(
-        (o) =>
-          (o.offer_type === 'PERCENTAGE' || (o as any).type === 'PERCENTAGE') &&
-          ((o.products || []).some((p) => String(p.product_id) === String(product.id) || String(p.id) === String(product.id)) ||
-            ((o as any).offer_products || []).some((p: any) => String(p.product_id) === String(product.id)))
-      );
-      if (matchingOffer && matchingOffer.percentage) {
-        const pct = Math.round(Number(matchingOffer.percentage));
-        if (pct > 0 && pct < 100 && product.price > 0) {
-          return {
-            hasDiscount: true,
-            finalPrice: Math.round(product.price * (1 - pct / 100)),
-            originalPrice: product.price,
-            discountPercentage: pct,
-          };
-        }
-      }
-
-      return {
-        hasDiscount: false,
-        finalPrice: product.price,
-        originalPrice: undefined,
-        discountPercentage: 0,
-      };
+      return calculateProductPricing(product, activeOffers);
     },
     [activeOffers]
   );
@@ -343,6 +282,11 @@ export default function ShopCatalog() {
         return true;
       })
       .sort((a, b) => {
+        if (sortBy === 'discount-desc') {
+          const discA = getProductPricing(a).discountPercentage || 0;
+          const discB = getProductPricing(b).discountPercentage || 0;
+          return discB - discA;
+        }
         if (sortBy === 'newest') {
           return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
         }
@@ -833,6 +777,7 @@ export default function ShopCatalog() {
                   className="p-2 rounded-xl border border-[#DED4C7] bg-white text-xs font-bold text-[#251811] focus:outline-none focus:ring-1 focus:ring-[#A27B5C]"
                 >
                   <option value="featured">{t('المميز أولاً', 'Featured First')}</option>
+                  <option value="discount-desc">{t('الأعلى خصماً', 'Highest Discount')}</option>
                   <option value="newest">{t('الأحدث إضافة', 'Newest Added')}</option>
                   <option value="price-asc">{t('السعر: من الأقل للأعلى', 'Price: Low to High')}</option>
                   <option value="price-desc">{t('السعر: من الأعلى للأقل', 'Price: High to Low')}</option>
@@ -903,120 +848,162 @@ export default function ShopCatalog() {
                 </div>
               </div>
             ) : (
-              /* Product Cards Grid: 2 cols mobile, 4 cols desktop with dual-axis pan touch */
-              <div
-                className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6"
-                style={{ touchAction: 'pan-x pan-y' }}
-              >
-                {filteredProducts.map((product) => {
-                  const isArawal =
-                    product.isArawal || /أروال|arawal|رول/i.test(`${product.name_ar || ''} ${product.name_en || ''} ${product.name || ''}`);
-                  const pricing = getProductPricing(product);
-                  const hasDiscount = pricing.hasDiscount;
-                  const hasImage = Boolean(product.images?.[0] && !product.images[0].includes('unsplash.com'));
-
-                  return (
-                    <div
-                      key={product.id}
-                      className="group flex flex-col bg-white rounded-2xl overflow-hidden border border-[#E8DEC0] hover:shadow-xl transition-all duration-300"
-                    >
-                      {/* Product Image / Brand Fallback (natural height, zero dead space) */}
-                      <div
-                        className="relative w-full overflow-hidden cursor-pointer rounded-t-2xl bg-[#F7F5F0]"
-                        onClick={() => navigateTo('product', { productId: product.id })}
-                      >
-                        {hasImage ? (
-                          <ProductCardImage
-                            src={product.images[0]}
-                            alt={getName(product)}
-                          />
-                        ) : (
-                          <div className="w-full aspect-[4/3] rounded-t-2xl bg-gradient-to-br from-[#2C1C13] to-[#1C120B] text-white flex flex-col items-center justify-center p-3 text-center">
-                            <div className="w-10 h-10 rounded-full bg-[#C49F74]/20 border border-[#C49F74]/40 flex items-center justify-center mb-1.5 shadow-inner">
-                              <Sparkles className="w-5 h-5 text-[#EED8BE]" />
-                            </div>
-                            <span className="text-[10px] uppercase tracking-wider text-[#C49F74] font-bold">عالم السجاد</span>
-                            <span className="text-[11px] font-bold mt-0.5 line-clamp-1 text-[#FAF5EB]">{getName(product)}</span>
-                          </div>
-                        )}
-
-                        {/* Discount Badge */}
-                        {hasDiscount && (
-                          <div className="absolute top-2.5 end-2.5 bg-[#94622D] text-white text-[10px] sm:text-xs font-bold px-2.5 py-0.5 rounded-full shadow-xs">
-                            {pricing.discountPercentage > 0 ? `-${pricing.discountPercentage}%` : t('خصم خاص', 'Sale')}
-                          </div>
-                        )}
-
-                        {/* ARAWAL Badge */}
-                        {isArawal && (
-                          <div className="absolute top-2.5 start-2.5 bg-[#251811]/90 backdrop-blur-xs text-[#EED8BE] text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
-                            <Ruler className="w-3 h-3 text-[#C49F74]" />
-                            <span>{t('أروال بالمتر', 'Custom Roll')}</span>
-                          </div>
-                        )}
+              <div>
+                {/* Dedicated Offers Banner if filtering by offers */}
+                {offersOnlyFilter && (
+                  <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#FAF3EA] to-[#F3E8D8] border border-[#E8DEC0] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-[#94622D] text-white flex items-center justify-center shrink-0 shadow-xs">
+                        <Tag className="w-5 h-5" />
                       </div>
-
-                      {/* Info Body */}
-                      <div className="p-3 sm:p-4 flex-1 flex flex-col justify-between space-y-2.5 sm:space-y-3">
-                        <div>
-                          {/* Category Label */}
-                          <span className="text-[10px] uppercase tracking-wider font-semibold text-[#8A796B] block mb-1">
-                            {isArawal ? t('أروال وممرات', 'Runners') : t('سجاد فاخر', 'Luxury Carpet')}
-                          </span>
-
-                          <h3
-                            onClick={() => navigateTo('product', { productId: product.id })}
-                            className="text-xs sm:text-sm font-bold text-[#251811] group-hover:text-[#A27B5C] transition-colors cursor-pointer line-clamp-1 leading-snug"
-                          >
-                            {getName(product)}
-                          </h3>
-
-                          <p className="text-[11px] text-[#7A6A5E] line-clamp-1 mt-1 font-normal">
-                            {getDescription(product) ||
-                              (isArawal
-                                ? t('رول أروال بالمتر - عروض ٦٠، ٨٠، ١٠٠، ١٢٠ سم', 'Arawal roll by meter')
-                                : t('خيوط تركية ناعمة وعالية المتانة', 'Premium carpet'))}
-                          </p>
-                        </div>
-
-                        {/* Price & Action Button */}
-                        <div className="pt-2 border-t border-[#F2EDE5] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-baseline gap-1.5 flex-wrap">
-                              {isArawal ? (
-                                <span className="text-xs sm:text-sm font-extrabold text-[#251811]">
-                                  {t('يبدأ من', 'Starts from')}{' '}
-                                  {pricing.finalPrice?.toLocaleString()} {t('جنيه / متر', 'EGP / m')}
-                                </span>
-                              ) : (
-                                <span className="text-xs sm:text-sm font-extrabold text-[#251811]">
-                                  {product.sizes && product.sizes.length > 1 && (
-                                    <span className="text-[10px] sm:text-xs font-normal text-[#8C7A6B] ml-1">
-                                      {t('يبدأ من', 'Starts from')}{' '}
-                                    </span>
-                                  )}
-                                  {pricing.finalPrice?.toLocaleString()} {t('ج.م', 'EGP')}
-                                </span>
-                              )}
-                              {pricing.hasDiscount && pricing.originalPrice && (
-                                <span className="text-[10px] sm:text-xs text-[#A09386] line-through font-normal">
-                                  {pricing.originalPrice.toLocaleString()}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <button
-                            onClick={() => navigateTo('product', { productId: product.id })}
-                            className="w-full sm:w-auto px-3 py-1.5 rounded-full bg-[#FAF5EB] hover:bg-[#251811] text-[#251811] hover:text-white border border-[#DED4C7] text-[11px] font-bold transition-all text-center shrink-0 touch-manipulation min-h-[32px] flex items-center justify-center cursor-pointer"
-                          >
-                            {isArawal ? t('اختر الطول', 'Select Length') : t('التفاصيل', 'Details')}
-                          </button>
-                        </div>
+                      <div>
+                        <h3 className="text-sm sm:text-base font-bold text-[#241710]">
+                          {t('تخفيضات وعروض حصرية حالية', 'Current Exclusive Offers & Discounts')}
+                        </h3>
+                        <p className="text-xs text-[#8A796B] mt-0.5">
+                          {t(
+                            'جميع المنتجات المعروضة أدناه تتمتع بخصومات وتخفيضات نشطة',
+                            'All products shown below have active verified promotional discounts'
+                          )}
+                        </p>
                       </div>
                     </div>
-                  );
-                })}
+                    <span className="self-start sm:self-center px-3 py-1 rounded-full bg-[#94622D]/10 text-[#94622D] text-xs font-bold shrink-0">
+                      {filteredProducts.length} {t('منتج في العرض', 'Products on Sale')}
+                    </span>
+                  </div>
+                )}
+
+                {/* Product Cards Grid: 2 cols mobile, 4 cols desktop with dual-axis pan touch */}
+                <div
+                  className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6"
+                  style={{ touchAction: 'pan-x pan-y' }}
+                >
+                  {filteredProducts.map((product) => {
+                    const isArawal =
+                      product.isArawal || /أروال|arawal|رول/i.test(`${product.name_ar || ''} ${product.name_en || ''} ${product.name || ''}`);
+                    const pricing = getProductPricing(product);
+                    const hasDiscount = pricing.hasDiscount;
+                    const hasImage = Boolean(product.images?.[0] && !product.images[0].includes('unsplash.com'));
+
+                    return (
+                      <div
+                        key={product.id}
+                        className="group flex flex-col bg-white rounded-2xl overflow-hidden border border-[#E8DEC0] hover:border-[#94622D] hover:shadow-xl transition-all duration-300"
+                      >
+                        {/* Product Image / Brand Fallback (natural height, zero dead space) */}
+                        <div
+                          className="relative w-full overflow-hidden cursor-pointer rounded-t-2xl bg-[#F7F5F0]"
+                          onClick={() => navigateTo('product', { productId: product.id })}
+                        >
+                          {hasImage ? (
+                            <ProductCardImage
+                              src={product.images[0]}
+                              alt={getName(product)}
+                            />
+                          ) : (
+                            <div className="w-full aspect-[4/3] rounded-t-2xl bg-gradient-to-br from-[#2C1C13] to-[#1C120B] text-white flex flex-col items-center justify-center p-3 text-center">
+                              <div className="w-10 h-10 rounded-full bg-[#C49F74]/20 border border-[#C49F74]/40 flex items-center justify-center mb-1.5 shadow-inner">
+                                <Sparkles className="w-5 h-5 text-[#EED8BE]" />
+                              </div>
+                              <span className="text-[10px] uppercase tracking-wider text-[#C49F74] font-bold">عالم السجاد</span>
+                              <span className="text-[11px] font-bold mt-0.5 line-clamp-1 text-[#FAF5EB]">{getName(product)}</span>
+                            </div>
+                          )}
+
+                          {/* Discount Badge */}
+                          {hasDiscount && (
+                            <div className="absolute top-2.5 end-2.5 bg-[#94622D] text-white text-[10px] sm:text-xs font-bold px-2 sm:px-2.5 py-0.5 rounded-full shadow-xs select-none z-10 flex items-center gap-1">
+                              <span>{pricing.discountPercentage > 0 ? `-${pricing.discountPercentage}%` : t('خصم خاص', 'Sale')}</span>
+                              <span className="text-[9px] font-normal">{t('خصم', 'OFF')}</span>
+                            </div>
+                          )}
+
+                          {/* Specific Offer Name Pill */}
+                          {hasDiscount && pricing.offerName && (
+                            <div className="absolute bottom-2.5 end-2.5 max-w-[85%] truncate bg-[#21160F]/85 text-[#FAF7F2] text-[9px] sm:text-[10px] font-medium px-2 py-0.5 rounded-md backdrop-blur-xs select-none z-10">
+                              {pricing.offerName}
+                            </div>
+                          )}
+
+                          {/* ARAWAL Badge */}
+                          {isArawal && (
+                            <div className="absolute top-2.5 start-2.5 bg-[#251811]/90 backdrop-blur-xs text-[#EED8BE] text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm select-none z-10">
+                              <Ruler className="w-3 h-3 text-[#C49F74]" />
+                              <span>{t('أروال بالمتر', 'Custom Roll')}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Info Body */}
+                        <div className="p-3 sm:p-4 flex-1 flex flex-col justify-between space-y-2.5 sm:space-y-3">
+                          <div>
+                            {/* Category Label */}
+                            <span className="text-[10px] uppercase tracking-wider font-semibold text-[#8A796B] block mb-1">
+                              {isArawal ? t('أروال وممرات', 'Runners') : t('سجاد فاخر', 'Luxury Carpet')}
+                            </span>
+
+                            <h3
+                              onClick={() => navigateTo('product', { productId: product.id })}
+                              className="text-xs sm:text-sm font-bold text-[#251811] group-hover:text-[#A27B5C] transition-colors cursor-pointer line-clamp-1 leading-snug"
+                            >
+                              {getName(product)}
+                            </h3>
+
+                            <p className="text-[11px] text-[#7A6A5E] line-clamp-1 mt-1 font-normal">
+                              {getDescription(product) ||
+                                (isArawal
+                                  ? t('رول أروال بالمتر - عروض ٦٠، ٨٠، ١٠٠، ١٢٠ سم', 'Arawal roll by meter')
+                                  : t('خيوط تركية ناعمة وعالية المتانة', 'Premium carpet'))}
+                            </p>
+                          </div>
+
+                          {/* Price & Action Button */}
+                          <div className="pt-2 border-t border-[#F2EDE5] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-baseline gap-1.5 flex-wrap">
+                                {isArawal ? (
+                                  <span className="text-xs sm:text-sm font-extrabold text-[#251811]">
+                                    {t('يبدأ من', 'Starts from')}{' '}
+                                    {pricing.finalPrice?.toLocaleString()} {t('جنيه / متر', 'EGP / m')}
+                                  </span>
+                                ) : (
+                                  <span className="text-xs sm:text-sm font-extrabold text-[#251811]">
+                                    {product.sizes && product.sizes.length > 1 && (
+                                      <span className="text-[10px] sm:text-xs font-normal text-[#8C7A6B] ml-1">
+                                        {t('يبدأ من', 'Starts from')}{' '}
+                                      </span>
+                                    )}
+                                    {pricing.finalPrice?.toLocaleString()} {t('ج.م', 'EGP')}
+                                  </span>
+                                )}
+                                {pricing.hasDiscount && pricing.originalPrice && (
+                                  <span className="text-[10px] sm:text-xs text-[#A09386] line-through font-normal">
+                                    {pricing.originalPrice.toLocaleString()} {t('ج.م', 'EGP')}
+                                  </span>
+                                )}
+                              </div>
+                              {pricing.hasDiscount && pricing.savingsAmount > 0 && (
+                                <div className="mt-1">
+                                  <span className="inline-block bg-[#94622D]/10 text-[#94622D] text-[9px] sm:text-[10px] font-semibold px-1.5 py-0.5 rounded">
+                                    {t(`وفّر ${pricing.savingsAmount.toLocaleString()} ج.م`, `Save ${pricing.savingsAmount.toLocaleString()} EGP`)}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+
+                            <button
+                              onClick={() => navigateTo('product', { productId: product.id })}
+                              className="w-full sm:w-auto px-3 py-1.5 rounded-full bg-[#FAF5EB] hover:bg-[#251811] text-[#251811] hover:text-white border border-[#DED4C7] text-[11px] font-bold transition-all text-center shrink-0 touch-manipulation min-h-[32px] flex items-center justify-center cursor-pointer"
+                            >
+                              {isArawal ? t('اختر الطول', 'Select Length') : t('التفاصيل', 'Details')}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>

@@ -4,7 +4,8 @@ import React, { useRef, useMemo, useCallback, useState, useEffect } from 'react'
 import { useToccoStore } from '@/lib/store';
 import { useLanguage } from '@/lib/context/LanguageContext';
 import { Product } from '@/types';
-import { Tag, Sparkles, AlertCircle, RefreshCw, ShoppingBag } from 'lucide-react';
+import { Tag, Sparkles, AlertCircle, RefreshCw, ShoppingBag, ArrowLeft, ArrowRight } from 'lucide-react';
+import { calculateProductPricing, isOfferActive } from '@/lib/offerUtils';
 
 export interface DiscountedProductItem {
   product: Product;
@@ -44,12 +45,7 @@ export function SpecialOffersSection() {
   // Filter active valid offers within valid time range
   const activeOffers = useMemo(() => {
     const now = new Date();
-    return (offers || []).filter((o) => {
-      if (!o.is_active) return false;
-      if (o.starts_at && new Date(o.starts_at) > now) return false;
-      if (o.ends_at && new Date(o.ends_at) < now) return false;
-      return true;
-    });
+    return (offers || []).filter((o) => isOfferActive(o, now));
   }, [offers]);
 
   // Compute products that have verified real discounts
@@ -61,78 +57,24 @@ export function SpecialOffersSection() {
     const items: DiscountedProductItem[] = [];
 
     activeProducts.forEach((product) => {
-      let bestDiscountPct = 0;
-      let calculatedOriginalPrice = 0;
-      let calculatedDiscountedPrice = 0;
-      let matchedOfferName: string | undefined = undefined;
-
-      // Find matching active backend PERCENTAGE offer if any
-      const matchingOffer = activeOffers.find((o) => {
-        if (o.offer_type !== 'PERCENTAGE' && (o as any).type !== 'PERCENTAGE') return false;
-        const inProducts = (o.products || []).some(
-          (p) => String(p.product_id) === String(product.id) || String(p.id) === String(product.id)
-        );
-        const inOfferProducts = (o.offer_products || []).some(
-          (p) => String(p.product_id) === String(product.id)
-        );
-        return inProducts || inOfferProducts;
-      });
-
-      // 1. Direct discount data on product itself (from API: price is discounted, originalPrice is base price)
-      if (
-        product.originalPrice &&
-        product.price &&
-        product.originalPrice > product.price
-      ) {
-        bestDiscountPct = product.discountPercentage && product.discountPercentage > 0
-          ? Math.round(product.discountPercentage)
-          : Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100);
-        calculatedOriginalPrice = product.originalPrice;
-        calculatedDiscountedPrice = product.price;
-        matchedOfferName = matchingOffer?.name_ar || matchingOffer?.name || undefined;
-      } else {
-        const discountedSize = (product.sizes || []).find(
-          (s) => s.originalPrice && s.price && s.originalPrice > s.price
-        );
-        if (discountedSize && discountedSize.originalPrice && discountedSize.price) {
-          bestDiscountPct = discountedSize.discountPercentage && discountedSize.discountPercentage > 0
-            ? Math.round(discountedSize.discountPercentage)
-            : Math.round(((discountedSize.originalPrice - discountedSize.price) / discountedSize.originalPrice) * 100);
-          calculatedOriginalPrice = discountedSize.originalPrice;
-          calculatedDiscountedPrice = discountedSize.price;
-          matchedOfferName = matchingOffer?.name_ar || matchingOffer?.name || undefined;
-        } else if (matchingOffer && matchingOffer.percentage) {
-          // 2. Fall back to active percentage offer calculation if product does not have direct originalPrice
-          const offerTargets = (matchingOffer.products || (matchingOffer as any).offer_products || [])
-            .filter((t: any) => String(t.product_id) === String(product.id) || String(t.id) === String(product.id));
-          const hasSpecificSizes = offerTargets.some((t: any) => t.size_id !== null && t.size_id !== undefined);
-          const eligible = !hasSpecificSizes || (product.sizes && product.sizes.some((s) => offerTargets.some((t: any) => String(t.size_id) === String(s.id))));
-          if (eligible) {
-            const pct = Math.round(Number(matchingOffer.percentage));
-            if (pct > 0 && pct < 100 && product.price > 0) {
-              bestDiscountPct = pct;
-              calculatedOriginalPrice = product.price;
-              calculatedDiscountedPrice = Math.round(product.price * (1 - pct / 100));
-              matchedOfferName = matchingOffer.name_ar || matchingOffer.name || undefined;
-            }
-          }
-        }
-      }
+      // 1. Direct discount data on product itself takes priority (product.originalPrice && product.originalPrice > product.price)
+      // 2. Active backend percentage offer fallback (matchingOffer && matchingOffer.percentage)
+      const pricing = calculateProductPricing(product, activeOffers);
 
       // Strictly include ONLY products with genuine discounts
       if (
-        bestDiscountPct > 0 &&
-        calculatedOriginalPrice > calculatedDiscountedPrice &&
-        calculatedDiscountedPrice > 0
+        pricing.hasDiscount &&
+        pricing.originalPrice &&
+        pricing.originalPrice > pricing.finalPrice &&
+        pricing.finalPrice > 0
       ) {
-        const savings = calculatedOriginalPrice - calculatedDiscountedPrice;
         items.push({
           product,
-          originalPrice: calculatedOriginalPrice,
-          discountedPrice: calculatedDiscountedPrice,
-          discountPercentage: bestDiscountPct,
-          savingsAmount: savings,
-          offerName: matchedOfferName,
+          originalPrice: pricing.originalPrice,
+          discountedPrice: pricing.finalPrice,
+          discountPercentage: pricing.discountPercentage,
+          savingsAmount: pricing.savingsAmount,
+          offerName: pricing.offerName,
           inStock: product.inStock !== false,
         });
       }
@@ -215,21 +157,40 @@ export function SpecialOffersSection() {
       className="py-10 sm:py-14 bg-[#FAF7F2] border-b border-[#EAE3D8] overflow-hidden"
     >
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Section Header: Clean, minimal, left/start aligned — No navigation arrows */}
-        <div className="mb-6 sm:mb-8">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#94622D]/10 text-[#94622D] text-xs font-semibold mb-2 select-none">
-            <Sparkles className="w-3.5 h-3.5 text-[#94622D]" />
-            <span>{t('تخفيضات حصرية لفترة محدودة', 'Limited Time Exclusive Discounts')}</span>
+        {/* Section Header */}
+        <div className="mb-6 sm:mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#94622D]/10 text-[#94622D] text-xs font-semibold mb-2 select-none">
+              <Sparkles className="w-3.5 h-3.5 text-[#94622D]" />
+              <span>{t('تخفيضات حصرية لفترة محدودة', 'Limited Time Exclusive Discounts')}</span>
+            </div>
+            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-normal text-[#1C1A19] tracking-tight">
+              {t('عروض مميزة', 'Special Offers')}
+            </h2>
+            <p className="text-xs sm:text-sm text-[#8A796B] mt-1.5 max-w-xl">
+              {t(
+                'وفّر أكثر مع عروضنا الحالية وتخفيضات حقيقية على أرقى أنواع السجاد التركي والشرقي',
+                'Save more with our active discounts and verified offers on fine Turkish & Oriental carpets'
+              )}
+            </p>
           </div>
-          <h2 className="text-2xl sm:text-3xl lg:text-4xl font-normal text-[#1C1A19] tracking-tight">
-            {t('عروض مميزة', 'Special Offers')}
-          </h2>
-          <p className="text-xs sm:text-sm text-[#8A796B] mt-1.5 max-w-xl">
-            {t(
-              'وفّر أكثر مع عروضنا الحالية وتخفيضات حقيقية على أرقى أنواع السجاد التركي والشرقي',
-              'Save more with our active discounts and verified offers on fine Turkish & Oriental carpets'
-            )}
-          </p>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.set('view', 'shop');
+                url.searchParams.set('offers', 'true');
+                window.history.pushState({}, '', url.toString());
+              }
+              navigateTo('shop');
+            }}
+            className="inline-flex items-center gap-2 self-start sm:self-end px-4 py-2 rounded-xl border border-[#94622D]/30 hover:border-[#94622D] bg-white hover:bg-[#94622D]/5 text-[#94622D] text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer shadow-2xs"
+          >
+            <span>{t('عرض جميع العروض', 'View All Offers')}</span>
+            {isRtl ? <ArrowLeft className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />}
+          </button>
         </div>
 
         {/* Error State Banner with Arabic Retry Button */}

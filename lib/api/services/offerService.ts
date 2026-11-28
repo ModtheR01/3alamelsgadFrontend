@@ -30,15 +30,24 @@ export function normalizeBackendOffer(raw: any): BackendOffer {
     product_name: p.product_name || '',
     product_price: p.product_price || 0,
     quantity: p.quantity || 1,
+    discount_percentage: p.discount_percentage ?? null,
   }));
+
+  const offerCategories = raw.offer_categories || raw.categories || [];
+  const offerSubcategories = raw.offer_subcategories || raw.subcategories || [];
 
   return {
     ...raw,
     name: resolvedName,
     name_ar: raw.name_ar || resolvedName,
     name_en: raw.name_en || resolvedName,
+    target_type: raw.target_type || 'PRODUCTS',
     products,
     offer_products: raw.offer_products || products,
+    offer_categories: offerCategories,
+    categories: offerCategories,
+    offer_subcategories: offerSubcategories,
+    subcategories: offerSubcategories,
   };
 }
 
@@ -65,6 +74,10 @@ export function buildOfferPayload(
 
   if (data.offer_type !== undefined) {
     payload.offer_type = data.offer_type;
+  }
+
+  if (data.target_type !== undefined) {
+    payload.target_type = data.target_type;
   }
 
   if (data.is_active !== undefined) {
@@ -106,6 +119,31 @@ export function buildOfferPayload(
       }
       if (effectiveType === 'BUNDLE') {
         item.quantity = target.quantity || 1;
+      }
+      if (target.discount_percentage !== undefined && target.discount_percentage !== null && target.discount_percentage !== '') {
+        item.discount_percentage = Number(target.discount_percentage);
+      }
+      return item;
+    });
+  }
+
+  const rawCategories = data.offer_categories || data.categories;
+  if (rawCategories !== undefined && Array.isArray(rawCategories)) {
+    payload.offer_categories = rawCategories.map((c) => {
+      const item: Record<string, any> = { category_id: c.category_id };
+      if (c.discount_percentage !== undefined && c.discount_percentage !== null && c.discount_percentage !== '') {
+        item.discount_percentage = Number(c.discount_percentage);
+      }
+      return item;
+    });
+  }
+
+  const rawSubcategories = data.offer_subcategories || data.subcategories;
+  if (rawSubcategories !== undefined && Array.isArray(rawSubcategories)) {
+    payload.offer_subcategories = rawSubcategories.map((s) => {
+      const item: Record<string, any> = { subcategory_id: s.subcategory_id };
+      if (s.discount_percentage !== undefined && s.discount_percentage !== null && s.discount_percentage !== '') {
+        item.discount_percentage = Number(s.discount_percentage);
       }
       return item;
     });

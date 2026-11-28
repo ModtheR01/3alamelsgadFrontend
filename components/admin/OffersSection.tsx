@@ -1,8 +1,13 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { Product } from '@/types';
-import { BackendOffer, OfferCreateRequest, OfferType } from '@/types/offer';
+import { Product, Category } from '@/types';
+import {
+  BackendOffer,
+  OfferCreateRequest,
+  OfferType,
+  OfferTargetType,
+} from '@/types/offer';
 import {
   Tag,
   Plus,
@@ -19,26 +24,53 @@ import {
   Search,
   Minus,
   Layers,
+  FolderTree,
+  Folder,
+  ShoppingBag,
+  ArrowRight,
+  TrendingDown,
+  Info,
 } from 'lucide-react';
+import Image from '@/components/SafeImage';
 
 interface OffersSectionProps {
   offers: BackendOffer[];
   products: Product[];
+  categories?: any[];
+  subcategories?: any[];
   isLoading: boolean;
   onSaveOffer: (offerData: OfferCreateRequest, offerId?: number) => Promise<void>;
   onDeleteOffer: (offerId: number) => Promise<void>;
-  onRequestDeleteConfirm: (title: string, message: string, onConfirm: () => void | Promise<void>) => void;
+  onRequestDeleteConfirm: (
+    title: string,
+    message: string,
+    onConfirm: () => void | Promise<void>
+  ) => void;
 }
 
-interface SelectedTarget {
+interface SelectedProductTarget {
   productId: number;
   sizeId: number | null;
   quantity: number;
+  discountPercentage?: string;
+}
+
+interface SelectedCategoryTarget {
+  categoryId: number;
+  discountPercentage?: string;
+}
+
+interface SelectedSubcategoryTarget {
+  subcategoryId: number;
+  categoryId?: number;
+  discountPercentage?: string;
 }
 
 export default function OffersSection({
   offers,
   products,
+  categories = [],
+  subcategories = [],
   isLoading,
   onSaveOffer,
   onDeleteOffer,
@@ -50,42 +82,86 @@ export default function OffersSection({
   // Form State
   const [offerName, setOfferName] = useState('');
   const [offerType, setOfferType] = useState<OfferType>('PERCENTAGE');
+  const [targetType, setTargetType] = useState<OfferTargetType>('PRODUCTS');
   const [percentageValue, setPercentageValue] = useState<string>('20');
   const [bundlePriceValue, setBundlePriceValue] = useState<string>('1000');
-  const [selectedTargets, setSelectedTargets] = useState<Record<string, SelectedTarget>>({});
+
+  // Targeting selections
+  const [selectedProductTargets, setSelectedProductTargets] = useState<
+    Record<string, SelectedProductTarget>
+  >({});
+  const [selectedCategories, setSelectedCategories] = useState<
+    Record<number, SelectedCategoryTarget>
+  >({});
+  const [selectedSubcategories, setSelectedSubcategories] = useState<
+    Record<number, SelectedSubcategoryTarget>
+  >({});
+
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
   const [isActive, setIsActive] = useState(true);
 
-  // Search filter for products in modal
+  // Search & Filter in modal
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterCategory, setFilterCategory] = useState<string>('all');
 
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Only ordinary carpet products participate in size-specific offers
+  // Filtered products list for product selection tab
   const ordinaryProducts = useMemo(() => {
     return (products || []).filter((p) => !p.isArawal);
   }, [products]);
 
   const filteredProducts = useMemo(() => {
-    if (!searchQuery.trim()) return ordinaryProducts;
+    let list = ordinaryProducts;
+    if (filterCategory !== 'all') {
+      list = list.filter((p) => String(p.categoryId) === filterCategory);
+    }
+    if (!searchQuery.trim()) return list;
     const query = searchQuery.trim().toLowerCase();
-    return ordinaryProducts.filter((p) => {
+    return list.filter((p) => {
       const nameAr = (p.name_ar || p.name || '').toLowerCase();
       const nameEn = (p.name_en || '').toLowerCase();
       return nameAr.includes(query) || nameEn.includes(query);
     });
-  }, [ordinaryProducts, searchQuery]);
+  }, [ordinaryProducts, searchQuery, filterCategory]);
+
+  // Product counts per category and subcategory
+  const productCountByCategory = useMemo(() => {
+    const counts: Record<number, number> = {};
+    (products || []).forEach((p) => {
+      const catId = Number(p.categoryId);
+      if (catId) counts[catId] = (counts[catId] || 0) + 1;
+    });
+    return counts;
+  }, [products]);
+
+  const productCountBySubcategory = useMemo(() => {
+    const counts: Record<number, number> = {};
+    (products || []).forEach((p) => {
+      if (p.subcategoryIds && p.subcategoryIds.length > 0) {
+        p.subcategoryIds.forEach((sid) => {
+          const num = Number(sid);
+          if (num) counts[num] = (counts[num] || 0) + 1;
+        });
+      }
+    });
+    return counts;
+  }, [products]);
 
   const handleOpenAdd = () => {
     setEditingOfferId(null);
     setOfferName('');
     setOfferType('PERCENTAGE');
+    setTargetType('PRODUCTS');
     setPercentageValue('20');
     setBundlePriceValue('1000');
-    setSelectedTargets({});
+    setSelectedProductTargets({});
+    setSelectedCategories({});
+    setSelectedSubcategories({});
     setSearchQuery('');
+    setFilterCategory('all');
     setStartsAt(new Date().toISOString().slice(0, 10));
     setEndsAt('');
     setIsActive(true);
@@ -100,8 +176,16 @@ export default function OffersSection({
     setPercentageValue(offer.percentage ? String(offer.percentage) : '20');
     setBundlePriceValue(offer.bundle_price ? String(offer.bundle_price) : '1000');
 
+    // Restore target type (only PRODUCTS or SUBCATEGORIES allowed)
+    const inferredTargetType: OfferTargetType =
+      offer.target_type === 'SUBCATEGORIES' || (offer.offer_subcategories && offer.offer_subcategories.length > 0)
+        ? 'SUBCATEGORIES'
+        : 'PRODUCTS';
+    setTargetType(inferredTargetType);
+
+    // 1. Restore product targets
     const prods = offer.products || (offer as any).offer_products || [];
-    const restoredTargets: Record<string, SelectedTarget> = {};
+    const restoredTargets: Record<string, SelectedProductTarget> = {};
 
     prods.forEach((p: any) => {
       const pId = Number(p.product_id);
@@ -112,26 +196,27 @@ export default function OffersSection({
           ? Number(p.size.id)
           : null;
       const qty = p.quantity || 1;
+      const pct = p.discount_percentage ? String(p.discount_percentage) : undefined;
 
       if (sId !== null) {
         restoredTargets[`${pId}_${sId}`] = {
           productId: pId,
           sizeId: sId,
           quantity: qty,
+          discountPercentage: pct,
         };
       } else {
-        // Legacy offer targeting product without explicit size_id
         const matchedProduct = products.find(
           (prod) => parseInt(prod.id.replace(/\D/g, ''), 10) === pId
         );
         if (matchedProduct?.sizes && matchedProduct.sizes.length > 0) {
-          // Expand to all sizes so admin sees and can adjust individual sizes
           matchedProduct.sizes.forEach((s) => {
             const sizeNum = parseInt(s.id.replace(/\D/g, ''), 10);
             restoredTargets[`${pId}_${sizeNum}`] = {
               productId: pId,
               sizeId: sizeNum,
               quantity: qty,
+              discountPercentage: pct,
             };
           });
         } else {
@@ -139,13 +224,44 @@ export default function OffersSection({
             productId: pId,
             sizeId: null,
             quantity: qty,
+            discountPercentage: pct,
           };
         }
       }
     });
+    setSelectedProductTargets(restoredTargets);
 
-    setSelectedTargets(restoredTargets);
+    // 2. Restore category targets
+    const cats = offer.offer_categories || (offer as any).categories || [];
+    const restoredCategories: Record<number, SelectedCategoryTarget> = {};
+    cats.forEach((c: any) => {
+      const cId = Number(c.category_id || c.id);
+      if (cId) {
+        restoredCategories[cId] = {
+          categoryId: cId,
+          discountPercentage: c.discount_percentage ? String(c.discount_percentage) : undefined,
+        };
+      }
+    });
+    setSelectedCategories(restoredCategories);
+
+    // 3. Restore subcategory targets
+    const subcats = offer.offer_subcategories || (offer as any).subcategories || [];
+    const restoredSubcats: Record<number, SelectedSubcategoryTarget> = {};
+    subcats.forEach((sc: any) => {
+      const scId = Number(sc.subcategory_id || sc.id);
+      if (scId) {
+        restoredSubcats[scId] = {
+          subcategoryId: scId,
+          categoryId: sc.category_id ? Number(sc.category_id) : undefined,
+          discountPercentage: sc.discount_percentage ? String(sc.discount_percentage) : undefined,
+        };
+      }
+    });
+    setSelectedSubcategories(restoredSubcats);
+
     setSearchQuery('');
+    setFilterCategory('all');
     setStartsAt(offer.starts_at ? offer.starts_at.slice(0, 10) : '');
     setEndsAt(offer.ends_at ? offer.ends_at.slice(0, 10) : '');
     setIsActive(offer.is_active);
@@ -153,9 +269,61 @@ export default function OffersSection({
     setIsModalOpen(true);
   };
 
+  // Product Selection Handlers
+  const handleToggleProduct = (product: Product) => {
+    handleToggleAllSizesForProduct(product);
+  };
+
+  const handleToggleAllSizesForProduct = (product: Product) => {
+    const pId = parseInt(product.id.replace(/\D/g, ''), 10);
+    const hasSizes = product.sizes && product.sizes.length > 0;
+
+    if (hasSizes) {
+      const areAllSelected = product.sizes!.every((s) => {
+        const sId = parseInt(s.id.replace(/\D/g, ''), 10);
+        return Boolean(selectedProductTargets[`${pId}_${sId}`]);
+      });
+
+      setSelectedProductTargets((prev) => {
+        const next = { ...prev };
+        product.sizes!.forEach((s) => {
+          const sId = parseInt(s.id.replace(/\D/g, ''), 10);
+          const key = `${pId}_${sId}`;
+          if (areAllSelected) {
+            delete next[key];
+          } else {
+            next[key] = {
+              productId: pId,
+              sizeId: sId,
+              quantity: 1,
+              discountPercentage: prev[key]?.discountPercentage || percentageValue,
+            };
+          }
+        });
+        return next;
+      });
+    } else {
+      const key = `${pId}_null`;
+      setSelectedProductTargets((prev) => {
+        const next = { ...prev };
+        if (next[key]) {
+          delete next[key];
+        } else {
+          next[key] = {
+            productId: pId,
+            sizeId: null,
+            quantity: 1,
+            discountPercentage: percentageValue,
+          };
+        }
+        return next;
+      });
+    }
+  };
+
   const handleToggleSize = (productId: number, sizeId: number) => {
     const key = `${productId}_${sizeId}`;
-    setSelectedTargets((prev) => {
+    setSelectedProductTargets((prev) => {
       const next = { ...prev };
       if (next[key]) {
         delete next[key];
@@ -164,43 +332,50 @@ export default function OffersSection({
           productId,
           sizeId,
           quantity: 1,
+          discountPercentage: percentageValue,
         };
       }
       return next;
     });
   };
 
-  const handleToggleAllSizesForProduct = (product: Product) => {
-    const pId = parseInt(product.id.replace(/\D/g, ''), 10);
-    if (!product.sizes || product.sizes.length === 0) return;
-
-    const areAllSelected = product.sizes.every((s) => {
-      const sId = parseInt(s.id.replace(/\D/g, ''), 10);
-      return Boolean(selectedTargets[`${pId}_${sId}`]);
+  const handleUpdateProductDiscount = (targetKey: string, val: string) => {
+    setSelectedProductTargets((prev) => {
+      if (!prev[targetKey]) return prev;
+      return {
+        ...prev,
+        [targetKey]: {
+          ...prev[targetKey],
+          discountPercentage: val,
+        },
+      };
     });
+  };
 
-    setSelectedTargets((prev) => {
-      const next = { ...prev };
-      product.sizes!.forEach((s) => {
-        const sId = parseInt(s.id.replace(/\D/g, ''), 10);
-        const key = `${pId}_${sId}`;
-        if (areAllSelected) {
-          delete next[key];
-        } else {
-          next[key] = {
-            productId: pId,
-            sizeId: sId,
-            quantity: prev[key]?.quantity || 1,
-          };
-        }
+  const handleApplyDefaultDiscountToAllProducts = () => {
+    setSelectedProductTargets((prev) => {
+      const next: Record<string, SelectedProductTarget> = {};
+      Object.entries(prev).forEach(([key, target]) => {
+        next[key] = {
+          ...target,
+          discountPercentage: percentageValue,
+        };
       });
+      return next;
+    });
+  };
+
+  const handleRemoveTarget = (key: string) => {
+    setSelectedProductTargets((prev) => {
+      const next = { ...prev };
+      delete next[key];
       return next;
     });
   };
 
   const handleUpdateQuantity = (productId: number, sizeId: number, delta: number) => {
     const key = `${productId}_${sizeId}`;
-    setSelectedTargets((prev) => {
+    setSelectedProductTargets((prev) => {
       if (!prev[key]) return prev;
       const currentQty = prev[key].quantity || 1;
       const nextQty = Math.max(1, currentQty + delta);
@@ -214,11 +389,70 @@ export default function OffersSection({
     });
   };
 
-  // Calculate total original value for bundle preview
+  // Category Selection Handlers
+  const handleToggleCategory = (catId: number) => {
+    setSelectedCategories((prev) => {
+      const next = { ...prev };
+      if (next[catId]) {
+        delete next[catId];
+      } else {
+        next[catId] = {
+          categoryId: catId,
+          discountPercentage: percentageValue,
+        };
+      }
+      return next;
+    });
+  };
+
+  const handleUpdateCategoryDiscount = (catId: number, val: string) => {
+    setSelectedCategories((prev) => {
+      if (!prev[catId]) return prev;
+      return {
+        ...prev,
+        [catId]: {
+          ...prev[catId],
+          discountPercentage: val,
+        },
+      };
+    });
+  };
+
+  // Subcategory Selection Handlers
+  const handleToggleSubcategory = (subcatId: number, categoryId?: number) => {
+    setSelectedSubcategories((prev) => {
+      const next = { ...prev };
+      if (next[subcatId]) {
+        delete next[subcatId];
+      } else {
+        next[subcatId] = {
+          subcategoryId: subcatId,
+          categoryId,
+          discountPercentage: percentageValue,
+        };
+      }
+      return next;
+    });
+  };
+
+  const handleUpdateSubcategoryDiscount = (subcatId: number, val: string) => {
+    setSelectedSubcategories((prev) => {
+      if (!prev[subcatId]) return prev;
+      return {
+        ...prev,
+        [subcatId]: {
+          ...prev[subcatId],
+          discountPercentage: val,
+        },
+      };
+    });
+  };
+
+  // Bundle Original Total for Preview
   const bundleOriginalTotal = useMemo(() => {
     if (offerType !== 'BUNDLE') return 0;
     let sum = 0;
-    Object.values(selectedTargets).forEach((target) => {
+    Object.values(selectedProductTargets).forEach((target) => {
       const product = products.find(
         (p) => parseInt(p.id.replace(/\D/g, ''), 10) === target.productId
       );
@@ -236,8 +470,9 @@ export default function OffersSection({
       }
     });
     return sum;
-  }, [selectedTargets, products, offerType]);
+  }, [selectedProductTargets, products, offerType]);
 
+  // Submit Handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!offerName.trim()) {
@@ -245,9 +480,23 @@ export default function OffersSection({
       return;
     }
 
-    if (offerType === 'PERCENTAGE' && (!percentageValue || Number(percentageValue) <= 0)) {
-      setFormError('يرجى تحديد نسبة خصم صحيحة (مثال: 20%).');
-      return;
+    if (offerType === 'PERCENTAGE') {
+      if (targetType === 'PRODUCTS') {
+        const targetList = Object.values(selectedProductTargets);
+        if (targetList.length === 0) {
+          setFormError('يرجى اختيار منتج واحد على الأقل ينطبق عليه هذا العرض.');
+          return;
+        }
+      } else if (targetType === 'SUBCATEGORIES') {
+        const subcatList = Object.values(selectedSubcategories);
+        if (subcatList.length === 0) {
+          setFormError('يرجى اختيار قسم فرعي واحد على الأقل لتطبيق الخصم عليه.');
+          return;
+        }
+      } else {
+        setFormError('العروض على مستوى الأقسام الرئيسية غير مدعومة. يرجى اختيار أقسام فرعية أو منتجات محددة.');
+        return;
+      }
     }
 
     if (offerType === 'BUNDLE' && (!bundlePriceValue || Number(bundlePriceValue) <= 0)) {
@@ -255,34 +504,48 @@ export default function OffersSection({
       return;
     }
 
-    const targetList = Object.values(selectedTargets);
-    if (targetList.length === 0) {
-      setFormError('يرجى اختيار مقاس أو منتج واحد على الأقل ينطبق عليه هذا العرض.');
-      return;
-    }
-
     const trimmedTitle = offerName.trim();
+    const productTargetList = Object.values(selectedProductTargets);
+    const subcategoryTargetList = Object.values(selectedSubcategories);
+
     const payload: OfferCreateRequest = {
       name: trimmedTitle,
       name_ar: trimmedTitle,
       name_en: trimmedTitle,
       offer_type: offerType,
+      target_type: offerType === 'PERCENTAGE' ? (targetType === 'SUBCATEGORIES' ? 'SUBCATEGORIES' : 'PRODUCTS') : 'PRODUCTS',
       percentage: offerType === 'PERCENTAGE' ? Number(percentageValue) : null,
       bundle_price: offerType === 'BUNDLE' ? Number(bundlePriceValue) : null,
-      products: targetList.map((t) => ({
-        product_id: t.productId,
-        size_id: t.sizeId,
-        quantity: offerType === 'BUNDLE' ? t.quantity || 1 : 1,
-      })),
-      offer_products: targetList.map((t) => ({
-        product_id: t.productId,
-        size_id: t.sizeId,
-        ...(offerType === 'BUNDLE' ? { quantity: t.quantity || 1 } : {}),
-      })),
       starts_at: startsAt ? new Date(startsAt).toISOString() : null,
       ends_at: endsAt ? new Date(endsAt).toISOString() : null,
       is_active: isActive,
     };
+
+    if (offerType === 'PERCENTAGE') {
+      if (targetType === 'PRODUCTS') {
+        payload.products = productTargetList.map((t) => ({
+          product_id: t.productId,
+          size_id: t.sizeId,
+          quantity: 1,
+          discount_percentage: t.discountPercentage ? Number(t.discountPercentage) : undefined,
+        }));
+        payload.offer_products = payload.products;
+      } else if (targetType === 'SUBCATEGORIES') {
+        payload.subcategories = subcategoryTargetList.map((sc) => ({
+          subcategory_id: sc.subcategoryId,
+          discount_percentage: sc.discountPercentage ? Number(sc.discountPercentage) : undefined,
+        }));
+        payload.offer_subcategories = payload.subcategories;
+      }
+    } else {
+      // BUNDLE
+      payload.products = productTargetList.map((t) => ({
+        product_id: t.productId,
+        size_id: t.sizeId,
+        quantity: t.quantity || 1,
+      }));
+      payload.offer_products = payload.products;
+    }
 
     setIsSaving(true);
     setFormError(null);
@@ -296,156 +559,200 @@ export default function OffersSection({
     }
   };
 
-  const selectedTargetsCount = Object.keys(selectedTargets).length;
+  const selectedTargetsCount = Object.keys(selectedProductTargets).length;
+  const selectedCategoriesCount = Object.keys(selectedCategories).length;
+  const selectedSubcategoriesCount = Object.keys(selectedSubcategories).length;
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#EAE3D8]">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-[#241710] tracking-tight">
-            العروض والخصومات الترويجية
-          </h1>
-          <p className="text-xs text-[#8C7A6B] mt-0.5">
-            إنشاء حملات الخصم بالنسب المئوية بمستوى المقاسات أو باقات المنتجات بسعر موحد مع تحديد المقاسات الفعلية والأسعار.
+          <h2 className="text-xl font-black text-[#241710] flex items-center gap-2">
+            <Tag className="w-5 h-5 text-amber-700" />
+            <span>إدارة العروض والتخفيضات (Promotions & Offers)</span>
+          </h2>
+          <p className="text-xs text-[#736B63] mt-1">
+            أنشئ وأدر حملات الخصومات على أقسام كاملة، أو فئات فرعية محددة، أو منتجات مختارة بنسب خصم مخصصة ومستقلة.
           </p>
         </div>
-
         <button
           onClick={handleOpenAdd}
-          className="px-4 py-2.5 rounded-xl bg-[#241710] hover:bg-[#3D291D] text-[#FAF5EB] text-xs font-bold flex items-center justify-center gap-2 transition-all shadow-xs shrink-0"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#241710] hover:bg-[#3D291D] text-[#FAF5EB] text-xs font-bold transition-all shadow-sm shrink-0"
         >
-          <Plus className="w-4 h-4 text-[#EED8BE]" />
-          <span>إضافة عرض جديد</span>
+          <Plus className="w-4 h-4" />
+          <span>إنشاء عرض ترويجي جديد</span>
         </button>
       </div>
 
-      {/* Offers List */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {offers.length === 0 ? (
-          <div className="col-span-full py-16 text-center space-y-3 bg-white rounded-2xl border border-[#EAE3D8] shadow-xs">
-            <div className="w-12 h-12 rounded-full bg-[#FAF5EB] text-[#A27B5C] flex items-center justify-center mx-auto">
-              <Tag className="w-6 h-6" />
-            </div>
-            <p className="text-sm font-bold text-[#241710]">لا توجد عروض ترويجية نشطة حالياً</p>
-            <p className="text-xs text-[#8C7A6B] max-w-sm mx-auto">
-              يمكنك إنشاء عروض الخصم المئوي بالمقاس أو باقات المنتجات لتشجيع عملاء المتجر على الشراء.
-            </p>
-            <button
-              onClick={handleOpenAdd}
-              className="px-4 py-2 rounded-xl bg-[#241710] text-[#FAF5EB] text-xs font-bold"
-            >
-              إنشاء أول عرض الآن
-            </button>
+      {/* Offers Cards Grid */}
+      {isLoading ? (
+        <div className="p-12 text-center text-xs text-[#736B63]">
+          جاري تحميل العروض الترويجية...
+        </div>
+      ) : offers.length === 0 ? (
+        <div className="p-12 rounded-2xl border border-dashed border-[#D2C5B3] bg-[#FAF8F5] text-center space-y-3">
+          <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-700 mx-auto flex items-center justify-center">
+            <Tag className="w-6 h-6" />
           </div>
-        ) : (
-          offers.map((offer) => {
-            const isPercentage = offer.offer_type === 'PERCENTAGE';
+          <h3 className="text-sm font-black text-[#241710]">لا توجد عروض ترويجية حالياً</h3>
+          <p className="text-xs text-[#736B63] max-w-md mx-auto">
+            ابدأ بإنشاء عرضك الأول لتقديم تخفيضات جذابة على الأقسام أو المنتجات لعملائك.
+          </p>
+          <button
+            onClick={handleOpenAdd}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs transition-all"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>إنشاء عرض ترويجي</span>
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {offers.map((offer) => {
             const isBundle = offer.offer_type === 'BUNDLE';
-            const offerTargets = offer.products || (offer as any).offer_products || [];
+            const offerProds = offer.products || (offer as any).offer_products || [];
+            const offerCats = offer.offer_categories || (offer as any).categories || [];
+            const offerSubcats = offer.offer_subcategories || (offer as any).subcategories || [];
+
+            const isCatTarget = offer.target_type === 'CATEGORIES' || offerCats.length > 0;
+            const isSubcatTarget = offer.target_type === 'SUBCATEGORIES' || offerSubcats.length > 0;
 
             return (
               <div
                 key={offer.id}
-                className="p-5 rounded-2xl border border-[#EAE3D8] bg-white shadow-xs hover:border-[#D8CEBF] transition-all flex flex-col justify-between space-y-4"
+                className="rounded-2xl border border-[#EAE3D8] bg-white p-5 shadow-xs flex flex-col justify-between hover:shadow-md transition-shadow relative overflow-hidden"
               >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                {/* Status indicator bar */}
+                <div
+                  className={`absolute top-0 inset-x-0 h-1.5 ${
+                    offer.is_active ? (isBundle ? 'bg-purple-600' : 'bg-amber-600') : 'bg-gray-300'
+                  }`}
+                />
+
+                <div className="space-y-3 pt-1">
+                  <div className="flex items-start justify-between gap-2">
                     <span
-                      className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                        isPercentage
-                          ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                          : 'bg-purple-100 text-purple-900 border border-purple-300'
+                      className={`inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-0.5 rounded-full ${
+                        isBundle
+                          ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                          : 'bg-amber-50 text-amber-700 border border-amber-200'
                       }`}
                     >
-                      {isPercentage ? 'خصم نسبة مئوية' : 'باقة بسعر موحد'}
+                      {isBundle ? (
+                        <>
+                          <Package className="w-3 h-3" />
+                          <span>باقة منتجات</span>
+                        </>
+                      ) : (
+                        <>
+                          <Percent className="w-3 h-3" />
+                          <span>خصم مئوي</span>
+                        </>
+                      )}
                     </span>
 
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
                         offer.is_active
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                          : 'bg-stone-100 text-stone-700 border border-stone-200'
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-gray-100 text-gray-600 border border-gray-200'
                       }`}
                     >
-                      {offer.is_active ? 'نشط بالمتجر' : 'معطل'}
+                      {offer.is_active ? 'نشط الآن' : 'معطل'}
                     </span>
                   </div>
 
                   <div>
-                    <h3 className="font-bold text-sm text-[#241710]">
+                    <h3 className="text-base font-black text-[#241710]">
                       {offer.name_ar || offer.name || offer.name_en}
                     </h3>
-                    <div className="mt-2 text-2xl font-black text-[#A27B5C]">
-                      {isPercentage && `خصم ${offer.percentage}٪`}
-                      {isBundle && `${Number(offer.bundle_price || 0).toLocaleString('ar-EG')} ج.م`}
-                    </div>
+                    {offer.name_en && offer.name_ar && offer.name_en !== offer.name_ar && (
+                      <p className="text-[11px] text-[#8C7A6B]">{offer.name_en}</p>
+                    )}
                   </div>
 
-                  <div className="text-xs text-[#5C4A3E] space-y-2 pt-3 border-t border-[#F5EFE6]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#8C7A6B]">المشمول بالعرض:</span>
-                      <strong className="text-[#241710]">
-                        {offerTargets.length} {offerTargets.length === 1 ? 'عنصر/مقاس' : 'عناصر/مقاسات'}
-                      </strong>
+                  {/* Discount / Pricing Value */}
+                  <div className="p-3 rounded-xl bg-[#FAF8F5] border border-[#EAE3D8] flex items-center justify-between">
+                    <span className="text-xs text-[#736B63] font-bold">
+                      {isBundle ? 'سعر الباقة الموحد:' : 'نسبة الخصم:'}
+                    </span>
+                    <span
+                      className={`text-base font-black ${
+                        isBundle ? 'text-purple-700' : 'text-amber-800'
+                      }`}
+                    >
+                      {isBundle
+                        ? `${Number(offer.bundle_price).toLocaleString('ar-EG')} ج.م`
+                        : `${offer.percentage}%`}
+                    </span>
+                  </div>
+
+                  {/* Target Description */}
+                  <div className="text-xs space-y-1.5 pt-1">
+                    <div className="flex items-center gap-1.5 text-[#594B3F] font-bold text-[11px]">
+                      {isCatTarget ? (
+                        <>
+                          <Folder className="w-3.5 h-3.5 text-amber-700" />
+                          <span>استهداف أقسام رئيسية:</span>
+                          <span className="text-[#241710] font-black">{offerCats.length} قسم</span>
+                        </>
+                      ) : isSubcatTarget ? (
+                        <>
+                          <FolderTree className="w-3.5 h-3.5 text-amber-700" />
+                          <span>استهداف أقسام فرعية:</span>
+                          <span className="text-[#241710] font-black">{offerSubcats.length} قسم فرعي</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShoppingBag className="w-3.5 h-3.5 text-amber-700" />
+                          <span>استهداف منتجات محددة:</span>
+                          <span className="text-[#241710] font-black">{offerProds.length} عنصر</span>
+                        </>
+                      )}
                     </div>
 
-                    {/* Preview list of targets with sizes */}
-                    {offerTargets.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {offerTargets.slice(0, 3).map((target: any, tIdx: number) => {
-                          const sizeLabel =
-                            target.size_name ||
-                            (target.size ? `${target.size.width} × ${target.size.length} سم` : '');
-                          const prodName =
-                            target.product_name ||
-                            products.find(
-                              (p) => parseInt(p.id.replace(/\D/g, ''), 10) === target.product_id
-                            )?.name_ar ||
-                            'منتج';
-                          return (
-                            <span
-                              key={tIdx}
-                              className="inline-flex items-center gap-1 text-[10px] bg-[#FAF8F5] border border-[#EAE3D8] text-[#5C4A3E] px-2 py-0.5 rounded-lg truncate max-w-[200px]"
-                            >
-                              <span className="truncate">{prodName}</span>
-                              {sizeLabel && (
-                                <span className="text-[#A27B5C] font-semibold shrink-0">
-                                  ({sizeLabel})
-                                </span>
-                              )}
-                              {isBundle && target.quantity && target.quantity > 1 && (
-                                <span className="text-purple-700 font-bold shrink-0">
-                                  ×{target.quantity}
-                                </span>
-                              )}
-                            </span>
-                          );
-                        })}
-                        {offerTargets.length > 3 && (
-                          <span className="text-[10px] text-[#8C7A6B] font-bold px-1 py-0.5">
-                            +{offerTargets.length - 3} أخرى
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {offer.starts_at && (
-                      <p className="text-[11px] text-[#8C7A6B] flex items-center gap-1.5 pt-1">
-                        <Clock className="w-3.5 h-3.5 text-[#A27B5C]" />
+                    {/* Quick list of targets */}
+                    <div className="text-[11px] text-[#736B63] line-clamp-2">
+                      {isCatTarget &&
+                        offerCats
+                          .map((c: any) => c.name_ar || c.category_name_ar || `قسم #${c.category_id}`)
+                          .join(' ، ')}
+                      {isSubcatTarget &&
+                        offerSubcats
+                          .map(
+                            (sc: any) =>
+                              sc.name_ar || sc.subcategory_name_ar || `قسم فرعي #${sc.subcategory_id}`
+                          )
+                          .join(' ، ')}
+                      {!isCatTarget && !isSubcatTarget && (
                         <span>
-                          ساري من {offer.starts_at.slice(0, 10)}{' '}
-                          {offer.ends_at ? `إلى ${offer.ends_at.slice(0, 10)}` : ''}
+                          مطبق على {offerProds.length} منتج ومقاس مع خصومات مستقلة لكل منتج.
                         </span>
-                      </p>
-                    )}
+                      )}
+                    </div>
                   </div>
+
+                  {/* Dates */}
+                  {(offer.starts_at || offer.ends_at) && (
+                    <div className="flex items-center gap-1.5 text-[10px] text-[#8C7A6B] pt-2 border-t border-[#EAE3D8]">
+                      <Calendar className="w-3 h-3" />
+                      <span>
+                        {offer.starts_at ? new Date(offer.starts_at).toLocaleDateString('ar-EG') : 'الآن'}{' '}
+                        —{' '}
+                        {offer.ends_at
+                          ? new Date(offer.ends_at).toLocaleDateString('ar-EG')
+                          : 'مستمر'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                <div className="pt-3 border-t border-[#F5EFE6] flex items-center justify-end gap-2">
+                {/* Actions */}
+                <div className="pt-4 mt-3 border-t border-[#EAE3D8] flex items-center justify-end gap-2">
                   <button
                     onClick={() => handleOpenEdit(offer)}
-                    className="p-1.5 rounded-lg text-[#5C4A3E] hover:text-[#241710] hover:bg-[#FAF8F5] transition-colors"
+                    className="p-2 rounded-lg text-[#736B63] hover:text-[#241710] hover:bg-[#F5EFE6] transition-colors"
                     title="تعديل العرض"
                   >
                     <Edit2 className="w-4 h-4" />
@@ -453,12 +760,12 @@ export default function OffersSection({
                   <button
                     onClick={() =>
                       onRequestDeleteConfirm(
-                        `حذف العرض: «${offer.name_ar || offer.name || offer.name_en}»`,
-                        'هل أنت متأكد من رغبتك في حذف هذا العرض الترويجي؟ لن يتم تطبيق الخصم في سلة المشتريات بعد الحذف.',
+                        'حذف العرض الترويجي',
+                        `هل أنت متأكد من حذف العرض "${offer.name_ar || offer.name}"؟`,
                         () => onDeleteOffer(offer.id)
                       )
                     }
-                    className="p-1.5 rounded-lg text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors"
+                    className="p-2 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-50 transition-colors"
                     title="حذف العرض"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -466,397 +773,771 @@ export default function OffersSection({
                 </div>
               </div>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
 
-      {/* ================= ADD / EDIT OFFER MODAL ================= */}
+      {/* CREATE / EDIT MODAL */}
       {isModalOpen && (
-        <div
-          dir="rtl"
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto animate-in fade-in"
-        >
-          <div className="bg-white rounded-2xl max-w-2xl w-full my-8 p-6 space-y-5 shadow-2xl border border-[#EAE3D8] max-h-[92vh] overflow-y-auto text-right">
-            <div className="flex items-center justify-between pb-3 border-b border-[#EAE3D8]">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-[#FAF5EB] text-[#A27B5C]">
-                  <Tag className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="relative w-full max-w-4xl max-h-[92vh] bg-white rounded-3xl shadow-2xl flex flex-col overflow-hidden border border-[#D2C5B3]">
+            {/* Modal Header */}
+            <div className="p-5 border-b border-[#EAE3D8] flex items-center justify-between bg-[#FAF8F5]">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-amber-100/80 text-amber-800 flex items-center justify-center">
+                  <Sparkles className="w-5 h-5" />
                 </div>
-                <h3 className="text-base font-bold text-[#241710]">
-                  {editingOfferId ? 'تعديل العرض الترويجي' : 'إنشاء عرض ترويجي جديد'}
-                </h3>
+                <div>
+                  <h3 className="text-base font-black text-[#241710]">
+                    {editingOfferId ? 'تعديل العرض الترويجي' : 'إنشاء عرض ترويجي جديد'}
+                  </h3>
+                  <p className="text-xs text-[#736B63]">
+                    خصص طريقة الاستهداف، ونسب الخصم، وموعد سريان العرض.
+                  </p>
+                </div>
               </div>
               <button
                 onClick={() => setIsModalOpen(false)}
-                className="p-1.5 rounded-lg text-[#8C7A6B] hover:text-[#241710] hover:bg-[#F5EFE6]"
+                className="w-8 h-8 rounded-full hover:bg-black/5 flex items-center justify-center text-[#736B63]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {formError && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1">
-                <label className="block text-xs font-bold text-[#241710]">
-                  عنوان العرض <span className="text-rose-600">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={offerName}
-                  onChange={(e) => setOfferName(e.target.value)}
-                  placeholder="مثال: خصم ٢٠٪ على مقاسات السجاد الكلاسيك، أو باقة ٣ قطع بـ ١٠٠٠ جنيه"
-                  className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
-                />
-              </div>
-
-              {/* Offer Type Selection */}
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-[#241710]">
-                  نوع العرض الترويجي <span className="text-rose-600">*</span>
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  <label
-                    className={`p-3 rounded-xl border cursor-pointer flex items-center gap-2.5 text-xs font-bold transition-all ${
-                      offerType === 'PERCENTAGE'
-                        ? 'bg-amber-50 border-amber-500 text-amber-900 ring-1 ring-amber-500'
-                        : 'bg-[#FAF8F5] border-[#EAE3D8] text-[#5C4A3E]'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="offerType"
-                      checked={offerType === 'PERCENTAGE'}
-                      onChange={() => setOfferType('PERCENTAGE')}
-                      className="text-amber-600"
-                    />
-                    <span>خصم نسبة مئوية (٪)</span>
-                  </label>
-
-                  <label
-                    className={`p-3 rounded-xl border cursor-pointer flex items-center gap-2.5 text-xs font-bold transition-all ${
-                      offerType === 'BUNDLE'
-                        ? 'bg-purple-50 border-purple-500 text-purple-900 ring-1 ring-purple-500'
-                        : 'bg-[#FAF8F5] border-[#EAE3D8] text-[#5C4A3E]'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="offerType"
-                      checked={offerType === 'BUNDLE'}
-                      onChange={() => setOfferType('BUNDLE')}
-                      className="text-purple-600"
-                    />
-                    <span>باقة منتجات (سعر موحد)</span>
-                  </label>
-                </div>
-              </div>
-
-              {/* Value Input */}
-              {offerType === 'PERCENTAGE' ? (
-                <div className="space-y-1">
-                  <label className="block text-xs font-bold text-[#241710]">
-                    نسبة الخصم المئوية (٪) <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    max={100}
-                    value={percentageValue}
-                    onChange={(e) => setPercentageValue(e.target.value)}
-                    placeholder="20"
-                    className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
-                  />
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  <label className="block text-xs font-bold text-[#241710]">
-                    السعر الإجمالي للباقة (ج.م) <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    value={bundlePriceValue}
-                    onChange={(e) => setBundlePriceValue(e.target.value)}
-                    placeholder="1000"
-                    className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
-                  />
+            {/* Modal Body */}
+            <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+              {formError && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{formError}</span>
                 </div>
               )}
 
-              {/* ================= APPLICABLE PRODUCTS & SIZES SELECTOR ================= */}
-              <div className="space-y-2 pt-2 border-t border-[#F5EFE6]">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              {/* Offer Basic Info */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1">
                   <label className="block text-xs font-bold text-[#241710]">
-                    المنتجات والمقاسات المشمولة في العرض ({selectedTargetsCount} مقاس محدد){' '}
-                    <span className="text-rose-600">*</span>
+                    اسم العرض الترويجي <span className="text-rose-600">*</span>
                   </label>
-
-                  {/* Search products filter */}
-                  <div className="relative w-full sm:w-48">
-                    <Search className="w-3.5 h-3.5 text-[#8C7A6B] absolute right-2.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="بحث في المنتجات..."
-                      className="w-full text-[11px] pr-8 pl-2.5 py-1.5 rounded-lg border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] focus:outline-none focus:border-[#241710]"
-                    />
-                  </div>
+                  <input
+                    type="text"
+                    value={offerName}
+                    onChange={(e) => setOfferName(e.target.value)}
+                    placeholder="مثال: تخفيضات الربيع - قسم الكلاسيك 30%"
+                    className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
+                    required
+                  />
                 </div>
 
-                <div className="max-h-72 overflow-y-auto rounded-xl border border-[#EAE3D8] p-2 bg-[#FAF8F5] space-y-3">
-                  {filteredProducts.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-[#8C7A6B]">
-                      {ordinaryProducts.length === 0
-                        ? 'لا توجد منتجات سجاد عادية متاحة.'
-                        : 'لا توجد منتجات مطابقة لكلمة البحث.'}
+                <div className="flex items-center justify-between p-3 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] self-end">
+                  <div>
+                    <div className="text-xs font-black text-[#241710]">حالة العرض</div>
+                    <div className="text-[10px] text-[#736B63]">
+                      {isActive ? 'العرض نشط ومطبق على المتجر' : 'العرض متوقف مؤقتاً'}
                     </div>
-                  ) : (
-                    filteredProducts.map((p, idx) => {
-                      const numId = parseInt(p.id.replace(/\D/g, ''), 10) || idx + 1;
-                      const hasSizes = Array.isArray(p.sizes) && p.sizes.length > 0;
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isActive}
+                      onChange={(e) => setIsActive(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-600"></div>
+                  </label>
+                </div>
+              </div>
 
-                      // Count selected sizes for this product
-                      const selectedSizesForProduct = hasSizes
-                        ? p.sizes!.filter((s) => {
-                            const sId = parseInt(s.id.replace(/\D/g, ''), 10);
-                            return Boolean(selectedTargets[`${numId}_${sId}`]);
-                          })
-                        : [];
-                      const areAllSizesSelected =
-                        hasSizes && selectedSizesForProduct.length === p.sizes!.length;
+              {/* Offer Type Selection (Percentage vs Bundle) */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-[#241710]">نوع العرض</label>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setOfferType('PERCENTAGE')}
+                    className={`p-3.5 rounded-2xl border text-start flex items-center gap-3 transition-all ${
+                      offerType === 'PERCENTAGE'
+                        ? 'border-amber-600 bg-amber-50/60 ring-2 ring-amber-600/20'
+                        : 'border-[#EAE3D8] bg-white hover:bg-[#FAF8F5]'
+                    }`}
+                  >
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        offerType === 'PERCENTAGE'
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-[#FAF8F5] text-[#736B63]'
+                      }`}
+                    >
+                      <Percent className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-black text-[#241710]">خصم بالنسبة المئوية (%)</div>
+                      <div className="text-[10px] text-[#736B63]">
+                        خصم مئوي على أقسام، فئات، أو منتجات مختارة
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOfferType('BUNDLE');
+                      setTargetType('PRODUCTS');
+                    }}
+                    className={`p-3.5 rounded-2xl border text-start flex items-center gap-3 transition-all ${
+                      offerType === 'BUNDLE'
+                        ? 'border-purple-600 bg-purple-50/60 ring-2 ring-purple-600/20'
+                        : 'border-[#EAE3D8] bg-white hover:bg-[#FAF8F5]'
+                    }`}
+                  >
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        offerType === 'BUNDLE'
+                          ? 'bg-purple-600 text-white'
+                          : 'bg-[#FAF8F5] text-[#736B63]'
+                      }`}
+                    >
+                      <Package className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-black text-[#241710]">باقة منتجات بسعر موحد</div>
+                      <div className="text-[10px] text-[#736B63]">
+                        مجموعة منتجات محددة تُباع معاً بسعر إجمالي ثابت
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Pricing Values */}
+              {offerType === 'PERCENTAGE' ? (
+                <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-black text-[#241710]">
+                        نسبة الخصم الافتراضية للعرض (%)
+                      </div>
+                      <div className="text-[11px] text-[#736B63]">
+                        تُطبق تلقائياً على العناصر المستهدفة ويمكنك تخصيص نسبة مختلفة لكل منتج بالأسفل.
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="relative w-28">
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          step="0.01"
+                          value={percentageValue}
+                          onChange={(e) => setPercentageValue(e.target.value)}
+                          className="w-full text-sm font-black px-3 py-2 text-center rounded-xl border border-amber-300 bg-white text-amber-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                        <span className="absolute end-3 top-1/2 -translate-y-1/2 text-xs font-bold text-amber-700">
+                          %
+                        </span>
+                      </div>
+                      {targetType === 'PRODUCTS' && selectedTargetsCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleApplyDefaultDiscountToAllProducts}
+                          className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold shadow-xs whitespace-nowrap transition-all"
+                        >
+                          تطبيق على الكل
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-purple-50/70 border border-purple-200 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-black text-[#241710]">السعر الموحد للباقة بالجنيه</div>
+                      <div className="text-[11px] text-[#736B63]">
+                        السعر الذي يدفعه العميل عند اختيار وشراء هذه الباقة بالكامل
+                      </div>
+                    </div>
+                    <div className="relative w-36">
+                      <input
+                        type="number"
+                        min="1"
+                        step="0.01"
+                        value={bundlePriceValue}
+                        onChange={(e) => setBundlePriceValue(e.target.value)}
+                        className="w-full text-sm font-black px-3 py-2 text-center rounded-xl border border-purple-300 bg-white text-purple-900 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      />
+                      <span className="absolute end-3 top-1/2 -translate-y-1/2 text-xs font-bold text-purple-700">
+                        ج.م
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TARGETING SELECTION TABS (When PERCENTAGE offer) */}
+              {offerType === 'PERCENTAGE' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-black text-[#241710]">
+                      طريقة استهداف الخصم (Promotion Targeting)
+                    </label>
+                    <span className="text-[11px] text-[#8C7A6B]">
+                      اختر كيف يتم تطبيق هذا الخصم
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 p-1.5 bg-[#FAF8F5] rounded-2xl border border-[#EAE3D8]">
+                    <button
+                      type="button"
+                      onClick={() => setTargetType('PRODUCTS')}
+                      className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all ${
+                        targetType === 'PRODUCTS'
+                          ? 'bg-white text-amber-900 shadow-xs border border-amber-200'
+                          : 'text-[#736B63] hover:text-[#241710]'
+                      }`}
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5" />
+                      <span>منتجات محددة ({selectedTargetsCount})</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTargetType('SUBCATEGORIES')}
+                      className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold transition-all ${
+                        targetType === 'SUBCATEGORIES'
+                          ? 'bg-white text-amber-900 shadow-xs border border-amber-200'
+                          : 'text-[#736B63] hover:text-[#241710]'
+                      }`}
+                    >
+                      <FolderTree className="w-3.5 h-3.5" />
+                      <span>أقسام فرعية ({selectedSubcategoriesCount})</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* VIEW 2: SUBCATEGORIES TARGETING */}
+              {offerType === 'PERCENTAGE' && targetType === 'SUBCATEGORIES' && (
+                <div className="space-y-3 p-4 rounded-2xl border border-[#EAE3D8] bg-[#FCFBF9]">
+                  <div className="flex items-center justify-between pb-2 border-b border-[#EAE3D8]">
+                    <div className="text-xs font-black text-[#241710] flex items-center gap-2">
+                      <FolderTree className="w-4 h-4 text-amber-700" />
+                      <span>اختر الأقسام الفرعية المستهدفة بالخصم:</span>
+                    </div>
+                    <span className="text-[11px] text-amber-800 font-bold">
+                      تم اختيار {selectedSubcategoriesCount} قسم فرعي
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-72 overflow-y-auto pt-1">
+                    {subcategories.map((subcat: any) => {
+                      const scId = Number(subcat.id);
+                      const isSelected = Boolean(selectedSubcategories[scId]);
+                      const pCount = productCountBySubcategory[scId] || 0;
+                      const subcatDiscount =
+                        selectedSubcategories[scId]?.discountPercentage || percentageValue;
+
+                      const parentCat = categories.find(
+                        (c: any) => String(c.id) === String(subcat.category_id || subcat.category)
+                      );
 
                       return (
                         <div
-                          key={p.id}
-                          className="rounded-xl border border-[#EAE3D8] bg-white overflow-hidden shadow-2xs"
+                          key={subcat.id}
+                          onClick={() => handleToggleSubcategory(scId, subcat.category_id)}
+                          className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between gap-3 ${
+                            isSelected
+                              ? 'border-amber-500 bg-amber-50/80 ring-2 ring-amber-500/20'
+                              : 'border-[#EAE3D8] bg-white hover:bg-[#FAF8F5]'
+                          }`}
                         >
-                          {/* Product Header */}
-                          <div className="p-3 bg-[#FAF8F5] border-b border-[#F0EAE1] flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <div className="w-8 h-8 rounded-lg bg-[#EFE9DF] shrink-0 overflow-hidden flex items-center justify-center text-[#8C7A6B]">
-                                {p.images && p.images[0] ? (
-                                  <img
-                                    src={p.images[0]}
-                                    alt={p.name}
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <Layers className="w-4 h-4 text-[#A27B5C]" />
-                                )}
+                          <div className="flex items-center gap-3 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => {}}
+                              className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 cursor-pointer"
+                            />
+                            {subcat.image && (
+                              <div className="w-10 h-10 rounded-lg overflow-hidden bg-gray-100 shrink-0 border border-[#EAE3D8]">
+                                <Image
+                                  src={subcat.image}
+                                  alt={subcat.name_ar || subcat.name || ''}
+                                  width={40}
+                                  height={40}
+                                  className="w-full h-full object-cover"
+                                />
                               </div>
-                              <div className="min-w-0">
-                                <h4 className="font-bold text-xs text-[#241710] truncate">
-                                  {p.name_ar || p.name || p.name_en}
-                                </h4>
-                                <span className="text-[10px] text-[#8C7A6B]">
-                                  {hasSizes
-                                    ? selectedSizesForProduct.length > 0
-                                      ? `تم تحديد ${selectedSizesForProduct.length} من ${p.sizes!.length} مقاسات`
-                                      : `${p.sizes!.length} مقاسات متوفرة`
-                                    : 'بدون مقاسات مسجلة'}
-                                </span>
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-black text-[#241710] truncate">
+                                {subcat.name_ar || subcat.name}
+                              </div>
+                              <div className="text-[10px] text-[#8C7A6B]">
+                                {parentCat?.name_ar || parentCat?.name} · {pCount} منتج
                               </div>
                             </div>
-
-                            {/* Select All Sizes Toggle Button */}
-                            {hasSizes && (
-                              <button
-                                type="button"
-                                onClick={() => handleToggleAllSizesForProduct(p)}
-                                className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-all shrink-0 ${
-                                  areAllSizesSelected
-                                    ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
-                                    : 'bg-[#FAF5EB] text-[#A27B5C] border border-[#EAE3D8] hover:bg-[#F2ECE3]'
-                                }`}
-                              >
-                                {areAllSizesSelected ? 'إلغاء تحديد الكل' : 'تحديد كل المقاسات'}
-                              </button>
-                            )}
                           </div>
 
-                          {/* Sizes List or No-Size Message */}
-                          {!hasSizes ? (
-                            <div className="p-3 bg-amber-50/60 border-t border-amber-100/80 text-[11px] text-amber-900 flex items-center gap-2">
-                              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                              <span>
-                                لا توجد مقاسات مسجلة لهذا المنتج. يرجى إضافة مقاسات وأسعار للمنتج أولاً من قسم المنتجات.
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="divide-y divide-[#F5EFE6]">
-                              {p.sizes!.map((s) => {
-                                const sId = parseInt(s.id.replace(/\D/g, ''), 10);
-                                const isSelected = Boolean(selectedTargets[`${numId}_${sId}`]);
-                                const actualPrice = s.originalPrice ?? s.price;
-                                const sizeDimensions =
-                                  s.width && s.length
-                                    ? `${s.width} × ${s.length} سم`
-                                    : s.dimensions || s.name;
-
-                                // Computed discount values for percentage offers
-                                const pctVal = Number(percentageValue) || 0;
-                                const hasPrice = actualPrice !== undefined && actualPrice !== null;
-                                const discountAmount =
-                                  hasPrice && pctVal > 0 ? Math.round((actualPrice * pctVal) / 100) : 0;
-                                const discountedPrice =
-                                  hasPrice && pctVal > 0 ? Math.max(0, actualPrice - discountAmount) : 0;
-
-                                const currentQty = selectedTargets[`${numId}_${sId}`]?.quantity || 1;
-
-                                return (
-                                  <div
-                                    key={s.id}
-                                    className={`p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition-colors ${
-                                      isSelected
-                                        ? offerType === 'PERCENTAGE'
-                                          ? 'bg-amber-50/70'
-                                          : 'bg-purple-50/70'
-                                        : 'hover:bg-[#FAF8F5]'
-                                    }`}
-                                  >
-                                    {/* Checkbox and size info */}
-                                    <label
-                                      onClick={() => handleToggleSize(numId, sId)}
-                                      className="flex items-center gap-2.5 cursor-pointer select-none grow min-w-0"
-                                    >
-                                      <input
-                                        type="checkbox"
-                                        checked={isSelected}
-                                        onChange={() => {}}
-                                        className={`rounded transition-all ${
-                                          offerType === 'PERCENTAGE'
-                                            ? 'text-amber-600 focus:ring-amber-500'
-                                            : 'text-purple-600 focus:ring-purple-500'
-                                        }`}
-                                      />
-                                      <div className="min-w-0">
-                                        <div className="text-xs font-bold text-[#241710] flex items-center gap-2">
-                                          <span>{sizeDimensions}</span>
-                                          {hasPrice ? (
-                                            <span className="text-[#8C7A6B] font-semibold">
-                                              — {actualPrice.toLocaleString('ar-EG')} ج.م
-                                            </span>
-                                          ) : (
-                                            <span className="text-rose-600 font-semibold text-[10px]">
-                                              (السعر غير مسجل)
-                                            </span>
-                                          )}
-                                        </div>
-
-                                        {/* Dynamic Discount Preview for Percentage Offer */}
-                                        {offerType === 'PERCENTAGE' && isSelected && hasPrice && pctVal > 0 && (
-                                          <div className="text-[11px] text-amber-900 font-bold mt-0.5 flex items-center gap-1.5">
-                                            <span>
-                                              السعر بعد الخصم:{' '}
-                                              <strong className="text-amber-800 font-black">
-                                                {discountedPrice.toLocaleString('ar-EG')} ج.م
-                                              </strong>
-                                            </span>
-                                            <span className="text-amber-700 text-[10px] font-normal">
-                                              (توفير {discountAmount.toLocaleString('ar-EG')} ج.م)
-                                            </span>
-                                          </div>
-                                        )}
-                                      </div>
-                                    </label>
-
-                                    {/* Bundle Quantity Selector */}
-                                    {offerType === 'BUNDLE' && isSelected && (
-                                      <div
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="flex items-center gap-2 shrink-0 bg-white px-2.5 py-1 rounded-xl border border-purple-200 self-end sm:self-center"
-                                      >
-                                        <span className="text-[10px] font-bold text-purple-900">
-                                          الكمية بالباقة:
-                                        </span>
-                                        <div className="flex items-center gap-1">
-                                          <button
-                                            type="button"
-                                            onClick={() => handleUpdateQuantity(numId, sId, -1)}
-                                            disabled={currentQty <= 1}
-                                            className="w-5 h-5 rounded-md bg-[#FAF8F5] hover:bg-purple-100 disabled:opacity-40 text-purple-900 flex items-center justify-center font-bold"
-                                          >
-                                            <Minus className="w-3 h-3" />
-                                          </button>
-                                          <span className="w-6 text-center text-xs font-black text-[#241710]">
-                                            {currentQty}
-                                          </span>
-                                          <button
-                                            type="button"
-                                            onClick={() => handleUpdateQuantity(numId, sId, 1)}
-                                            className="w-5 h-5 rounded-md bg-[#FAF8F5] hover:bg-purple-100 text-purple-900 flex items-center justify-center font-bold"
-                                          >
-                                            <Plus className="w-3 h-3" />
-                                          </button>
-                                        </div>
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
+                          {isSelected && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex items-center gap-1.5 shrink-0 bg-white px-2.5 py-1 rounded-lg border border-amber-200"
+                            >
+                              <span className="text-[10px] font-bold text-amber-900">الخصم:</span>
+                              <input
+                                type="number"
+                                min="1"
+                                max="100"
+                                value={subcatDiscount}
+                                onChange={(e) =>
+                                  handleUpdateSubcategoryDiscount(scId, e.target.value)
+                                }
+                                className="w-12 text-xs font-bold text-center text-amber-900 bg-amber-50 rounded px-1 py-0.5 border border-amber-300"
+                              />
+                              <span className="text-[10px] font-bold text-amber-700">%</span>
                             </div>
                           )}
                         </div>
                       );
-                    })
-                  )}
-                </div>
-
-                {/* Bundle Value Preview Bar */}
-                {offerType === 'BUNDLE' && selectedTargetsCount > 0 && (
-                  <div className="p-3 rounded-xl bg-purple-50 border border-purple-200 text-xs text-purple-900 space-y-1">
-                    <div className="flex items-center justify-between font-bold">
-                      <span>إجمالي القيمة الأصلية للقطع المحددة:</span>
-                      <span>{bundleOriginalTotal.toLocaleString('ar-EG')} ج.م</span>
-                    </div>
-                    <div className="flex items-center justify-between font-black text-purple-950 pt-1 border-t border-purple-200/60">
-                      <span>سعر الباقة الموحد المعروض:</span>
-                      <span className="text-base text-purple-800">
-                        {Number(bundlePriceValue || 0).toLocaleString('ar-EG')} ج.م
-                      </span>
-                    </div>
-                    {bundleOriginalTotal > Number(bundlePriceValue || 0) && (
-                      <div className="text-[11px] text-emerald-800 font-bold text-left pt-0.5">
-                        توفير للعميل:{' '}
-                        {(bundleOriginalTotal - Number(bundlePriceValue || 0)).toLocaleString('ar-EG')} ج.م
-                      </div>
-                    )}
+                    })}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
-              {/* Dates */}
-              <div className="grid grid-cols-2 gap-3 pt-2">
+              {/* VIEW 3: INDIVIDUALLY SELECTED PRODUCTS TARGETING (AND BUNDLE) */}
+              {(offerType === 'BUNDLE' || targetType === 'PRODUCTS') && (
+                <div className="space-y-4">
+                  {/* Selected Products Tray (Special focus on independent discount configs & live previews) */}
+                  {selectedTargetsCount > 0 && (
+                    <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 text-xs font-black text-amber-950">
+                          <ShoppingBag className="w-4 h-4 text-amber-700" />
+                          <span>
+                            المنتجات المحددة في هذا العرض ({selectedTargetsCount} عنصر مختار):
+                          </span>
+                        </div>
+                        <span className="text-[10px] text-amber-800">
+                          يمكنك تحديد نسبة خصم مستقلة لكل منتج أدناه
+                        </span>
+                      </div>
+
+                      <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                        {Object.entries(selectedProductTargets).map(([key, target]) => {
+                          const product = products.find(
+                            (p) => parseInt(p.id.replace(/\D/g, ''), 10) === target.productId
+                          );
+                          if (!product) return null;
+
+                          const sizeObj =
+                            target.sizeId !== null && product.sizes
+                              ? product.sizes.find(
+                                  (s) => parseInt(s.id.replace(/\D/g, ''), 10) === target.sizeId
+                                )
+                              : null;
+
+                          const basePrice =
+                            sizeObj?.originalPrice ?? sizeObj?.price ?? product.price ?? 0;
+                          const effectiveDiscount = Number(
+                            target.discountPercentage || percentageValue
+                          );
+                          const discountAmount = Math.round((basePrice * effectiveDiscount) / 100);
+                          const discountedPrice = Math.max(0, basePrice - discountAmount);
+
+                          const imgUrl = product.images?.[0];
+
+                          return (
+                            <div
+                              key={key}
+                              className="p-3 bg-white rounded-xl border border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-12 h-12 rounded-lg bg-gray-100 overflow-hidden shrink-0 border border-[#EAE3D8]">
+                                  {imgUrl ? (
+                                    <Image
+                                      src={imgUrl}
+                                      alt={product.name_ar || product.name || ''}
+                                      width={48}
+                                      height={48}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center text-gray-400">
+                                      <ShoppingBag className="w-5 h-5" />
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="text-xs font-black text-[#241710] truncate">
+                                    {product.name_ar || product.name}
+                                  </div>
+                                  <div className="text-[10px] text-[#8C7A6B] flex items-center gap-2">
+                                    {sizeObj && (
+                                      <span>
+                                        مقاس:{' '}
+                                        {sizeObj.width && sizeObj.length
+                                          ? `${sizeObj.width} × ${sizeObj.length} سم`
+                                          : sizeObj.name}
+                                      </span>
+                                    )}
+                                    <span>
+                                      السعر الأصلي:{' '}
+                                      <strong className="text-[#241710]">
+                                        {basePrice.toLocaleString('ar-EG')} ج.م
+                                      </strong>
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Price Preview & Individual Discount Percentage Input */}
+                              <div className="flex items-center gap-3 self-end sm:self-center shrink-0">
+                                {offerType === 'PERCENTAGE' && (
+                                  <>
+                                    {/* Live Price Preview */}
+                                    <div className="text-end">
+                                      <div className="text-[10px] text-gray-500 font-medium">السعر بعد الخصم:</div>
+                                      <div className="text-xs font-black text-amber-800 flex items-center gap-1.5 justify-end">
+                                        <span className="text-[10px] text-gray-400 line-through">
+                                          {basePrice.toLocaleString('ar-EG')}
+                                        </span>
+                                        <span className="text-sm font-black text-emerald-800">
+                                          {discountedPrice.toLocaleString('ar-EG')} ج.م
+                                        </span>
+                                      </div>
+                                      <div className="text-[10px] text-emerald-700 font-bold">
+                                        (توفير {discountAmount.toLocaleString('ar-EG')} ج.م)
+                                      </div>
+                                    </div>
+
+                                    {/* Custom % Input */}
+                                    <div className="flex items-center gap-1 bg-[#FAF8F5] px-2 py-1 rounded-xl border border-[#EAE3D8]">
+                                      <span className="text-[10px] font-bold text-[#736B63]">
+                                        الخصم:
+                                      </span>
+                                      <input
+                                        type="number"
+                                        min="1"
+                                        max="100"
+                                        step="0.01"
+                                        value={target.discountPercentage || percentageValue}
+                                        onChange={(e) =>
+                                          handleUpdateProductDiscount(key, e.target.value)
+                                        }
+                                        className="w-12 text-xs font-black text-center text-amber-900 bg-white rounded px-1 py-0.5 border border-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                      />
+                                      <span className="text-xs font-bold text-amber-700">%</span>
+                                    </div>
+                                  </>
+                                )}
+
+                                {offerType === 'BUNDLE' && (
+                                  <div className="flex items-center gap-2 bg-[#FAF8F5] px-2 py-1 rounded-xl border border-[#EAE3D8]">
+                                    <span className="text-[10px] font-bold text-purple-900">
+                                      الكمية بالباقة:
+                                    </span>
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateQuantity(
+                                            target.productId,
+                                            target.sizeId || 0,
+                                            -1
+                                          )
+                                        }
+                                        disabled={target.quantity <= 1}
+                                        className="w-5 h-5 rounded bg-white text-purple-900 flex items-center justify-center font-bold border border-purple-200 disabled:opacity-40"
+                                      >
+                                        <Minus className="w-3 h-3" />
+                                      </button>
+                                      <span className="w-5 text-center text-xs font-black text-[#241710]">
+                                        {target.quantity}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleUpdateQuantity(
+                                            target.productId,
+                                            target.sizeId || 0,
+                                            1
+                                          )
+                                        }
+                                        className="w-5 h-5 rounded bg-white text-purple-900 flex items-center justify-center font-bold border border-purple-200"
+                                      >
+                                        <Plus className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveTarget(key)}
+                                  className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 transition-colors"
+                                  title="إزالة من العرض"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Searchable Product Browser */}
+                  <div className="space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <label className="block text-xs font-black text-[#241710]">
+                        تصفح وإضافة المنتجات إلى العرض:
+                      </label>
+                      <div className="flex items-center gap-2">
+                        {/* Category filter dropdown */}
+                        <select
+                          value={filterCategory}
+                          onChange={(e) => setFilterCategory(e.target.value)}
+                          className="text-xs px-2.5 py-1.5 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none"
+                        >
+                          <option value="all">جميع الأقسام</option>
+                          {categories.map((c: any) => (
+                            <option key={c.id} value={String(c.id)}>
+                              {c.name_ar || c.name}
+                            </option>
+                          ))}
+                        </select>
+
+                        {/* Search input */}
+                        <div className="relative w-48 sm:w-60">
+                          <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="بحث بالاسم أو الكود..."
+                            className="w-full text-xs ps-8 pe-3 py-1.5 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] focus:outline-none"
+                          />
+                          <Search className="w-3.5 h-3.5 text-[#8C7A6B] absolute start-2.5 top-1/2 -translate-y-1/2" />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Products Grid / List */}
+                    <div className="border border-[#EAE3D8] rounded-2xl overflow-hidden divide-y divide-[#EAE3D8] max-h-72 overflow-y-auto bg-white">
+                      {filteredProducts.length === 0 ? (
+                        <div className="p-8 text-center text-xs text-[#8C7A6B]">
+                          لا توجد منتجات تطابق البحث
+                        </div>
+                      ) : (
+                        filteredProducts.map((product) => {
+                          const pId = parseInt(product.id.replace(/\D/g, ''), 10);
+                          const hasSizes = product.sizes && product.sizes.length > 0;
+                          const isFullySelected = hasSizes
+                            ? product.sizes!.every((s) => {
+                                const sId = parseInt(s.id.replace(/\D/g, ''), 10);
+                                return Boolean(selectedProductTargets[`${pId}_${sId}`]);
+                              })
+                            : Boolean(selectedProductTargets[`${pId}_null`]);
+
+                          const isPartiallySelected =
+                            hasSizes &&
+                            !isFullySelected &&
+                            product.sizes!.some((s) => {
+                              const sId = parseInt(s.id.replace(/\D/g, ''), 10);
+                              return Boolean(selectedProductTargets[`${pId}_${sId}`]);
+                            });
+
+                          const imgUrl = product.images?.[0];
+
+                          return (
+                            <div key={product.id} className="p-3 hover:bg-[#FAF8F5] transition-colors">
+                              <div className="flex items-center justify-between gap-3">
+                                <div
+                                  onClick={() => handleToggleProduct(product)}
+                                  className="flex items-center gap-3 cursor-pointer select-none min-w-0 grow"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isFullySelected}
+                                    ref={(el) => {
+                                      if (el) el.indeterminate = Boolean(isPartiallySelected);
+                                    }}
+                                    onChange={() => {}}
+                                    className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 cursor-pointer"
+                                  />
+                                  <div className="w-10 h-10 rounded-lg overflow-hidden bg-gray-100 shrink-0 border border-[#EAE3D8]">
+                                    {imgUrl ? (
+                                      <Image
+                                        src={imgUrl}
+                                        alt={product.name_ar || product.name || ''}
+                                        width={40}
+                                        height={40}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <div className="w-full h-full flex items-center justify-center text-gray-400">
+                                        <ShoppingBag className="w-4 h-4" />
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-black text-[#241710] truncate">
+                                      {product.name_ar || product.name}
+                                    </div>
+                                    <div className="text-[10px] text-[#8C7A6B]">
+                                      يبدأ من {(product.price || 0).toLocaleString('ar-EG')} ج.م
+                                      {hasSizes && ` · ${product.sizes!.length} مقاسات`}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {hasSizes ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleAllSizesForProduct(product)}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 ${
+                                      isFullySelected
+                                        ? 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                        : 'bg-[#241710] text-[#FAF5EB] hover:bg-[#3D291D]'
+                                    }`}
+                                  >
+                                    {isFullySelected ? 'إلغاء تحديد الكل' : 'تحديد كل المقاسات'}
+                                  </button>
+                                ) : (
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-[10px] text-gray-400">لا توجد مقاسات مسجلة لهذا المنتج</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleProduct(product)}
+                                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 ${
+                                        isFullySelected
+                                          ? 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                          : 'bg-[#241710] text-[#FAF5EB] hover:bg-[#3D291D]'
+                                      }`}
+                                    >
+                                      {isFullySelected ? 'إلغاء التحديد' : 'تحديد المنتج'}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Individual sizes accordion if product has sizes */}
+                              {hasSizes && (
+                                <div className="mt-2.5 pt-2 border-t border-[#EAE3D8]/60 ps-8 flex flex-wrap gap-2">
+                                  {product.sizes!.map((s) => {
+                                    const sId = parseInt(s.id.replace(/\D/g, ''), 10);
+                                    const isSizeSelected = Boolean(
+                                      selectedProductTargets[`${pId}_${sId}`]
+                                    );
+                                    const sizePrice = s.originalPrice ?? s.price;
+
+                                    return (
+                                      <button
+                                        key={s.id}
+                                        type="button"
+                                        onClick={() => handleToggleSize(pId, sId)}
+                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all flex items-center gap-1.5 ${
+                                          isSizeSelected
+                                            ? 'bg-amber-100 border-amber-300 text-amber-900'
+                                            : 'bg-white border-[#EAE3D8] text-[#736B63] hover:border-[#241710]'
+                                        }`}
+                                      >
+                                        <span>
+                                          {s.width && s.length ? `${s.width}×${s.length}` : s.name}
+                                        </span>
+                                        {sizePrice && (
+                                          <span className="text-[10px] font-normal text-[#8C7A6B]">
+                                            ({sizePrice.toLocaleString('ar-EG')} ج.م)
+                                          </span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* DATES */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 <div className="space-y-1">
                   <label className="block text-xs font-bold text-[#241710]">تاريخ بدء العرض</label>
                   <input
                     type="date"
                     value={startsAt}
                     onChange={(e) => setStartsAt(e.target.value)}
-                    className="w-full text-xs px-3 py-2 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
+                    className="w-full text-xs px-3.5 py-2 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="block text-xs font-bold text-[#241710]">تاريخ الانتهاء (اختياري)</label>
+                  <label className="block text-xs font-bold text-[#241710]">
+                    تاريخ انتهاء العرض (اختياري)
+                  </label>
                   <input
                     type="date"
                     value={endsAt}
                     onChange={(e) => setEndsAt(e.target.value)}
-                    className="w-full text-xs px-3 py-2 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
+                    className="w-full text-xs px-3.5 py-2 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
                   />
                 </div>
               </div>
 
+              {/* SUMMARY BEFORE SAVING */}
+              <div className="p-4 rounded-2xl bg-gradient-to-br from-[#FAF8F5] to-[#F5EFE6] border border-[#D2C5B3] space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-black text-[#241710]">
+                  <Sparkles className="w-4 h-4 text-amber-700" />
+                  <span>ملخص الحملة الترويجية قبل الحفظ (Summary):</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
+                  <div className="p-2.5 rounded-xl bg-white border border-[#EAE3D8]">
+                    <div className="text-[10px] text-[#8C7A6B]">نوع الاستهداف</div>
+                    <div className="font-black text-[#241710] mt-0.5">
+                      {offerType === 'BUNDLE'
+                        ? 'باقة منتجات'
+                        : targetType === 'SUBCATEGORIES'
+                        ? 'أقسام فرعية'
+                        : 'منتجات محددة'}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-[#EAE3D8]">
+                    <div className="text-[10px] text-[#8C7A6B]">إجمالي العناصر</div>
+                    <div className="font-black text-[#241710] mt-0.5">
+                      {offerType === 'BUNDLE'
+                        ? `${selectedTargetsCount} قطع بالباقة`
+                        : targetType === 'SUBCATEGORIES'
+                        ? `${selectedSubcategoriesCount} قسم فرعي`
+                        : `${selectedTargetsCount} منتج مختار`}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-[#EAE3D8]">
+                    <div className="text-[10px] text-[#8C7A6B]">الخصم / السعر</div>
+                    <div className="font-black text-amber-800 mt-0.5">
+                      {offerType === 'BUNDLE'
+                        ? `${Number(bundlePriceValue).toLocaleString('ar-EG')} ج.م`
+                        : `${percentageValue}%`}
+                    </div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-[#EAE3D8]">
+                    <div className="text-[10px] text-[#8C7A6B]">الحالة</div>
+                    <div
+                      className={`font-black mt-0.5 ${
+                        isActive ? 'text-emerald-700' : 'text-gray-500'
+                      }`}
+                    >
+                      {isActive ? 'نشط ومفعل' : 'معطل'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Form Action Buttons */}
               <div className="pt-4 border-t border-[#EAE3D8] flex items-center justify-end gap-3">
                 <button
                   type="button"
@@ -868,9 +1549,16 @@ export default function OffersSection({
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="px-5 py-2.5 rounded-xl bg-[#241710] hover:bg-[#3D291D] text-[#FAF5EB] text-xs font-bold shadow-xs disabled:opacity-50 transition-all"
+                  className="px-6 py-2.5 rounded-xl bg-[#241710] hover:bg-[#3D291D] text-[#FAF5EB] text-xs font-bold shadow-md disabled:opacity-50 transition-all flex items-center gap-2"
                 >
-                  {isSaving ? 'جاري الحفظ...' : 'حفظ العرض الترويجي'}
+                  {isSaving ? (
+                    <span>جاري الحفظ...</span>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>{editingOfferId ? 'تحديث وحفظ العرض' : 'إنشاء وحفظ العرض'}</span>
+                    </>
+                  )}
                 </button>
               </div>
             </form>

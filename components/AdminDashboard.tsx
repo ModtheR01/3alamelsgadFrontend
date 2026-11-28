@@ -420,6 +420,8 @@ export default function AdminDashboard() {
           <OffersSection
             offers={offers}
             products={products}
+            categories={categories}
+            subcategories={subcategories}
             isLoading={isOffersLoading}
             onSaveOffer={handleSaveOffer}
             onDeleteOffer={handleDeleteOffer}
