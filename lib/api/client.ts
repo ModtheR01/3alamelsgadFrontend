@@ -239,10 +239,20 @@ class ApiClient {
       try {
         const text = await response.text();
         if (text && text.trim()) {
-          try {
-            rawData = JSON.parse(text);
-          } catch {
+          if (isJson || text.trim().startsWith('{') || text.trim().startsWith('[')) {
+            try {
+              rawData = JSON.parse(text);
+            } catch {
+              rawData = text;
+            }
+          } else {
             rawData = text;
+            console.error('[ApiClient Non-JSON Error]', {
+              url: response.url,
+              status: response.status,
+              contentType,
+              preview: text.replace(/\s+/g, ' ').trim().slice(0, 300),
+            });
           }
         }
       } catch {

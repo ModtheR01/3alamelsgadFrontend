@@ -32,6 +32,35 @@ export class ApiError extends Error {
 }
 
 /**
+ * Detects whether a response string looks like an HTML document/fragment
+ * (for example, Django or reverse-proxy default 404/502 error pages).
+ */
+export function isHtmlErrorString(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  return (
+    /^\s*(?:<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>]|<h1[\s>]|<div[\s>])/i.test(trimmed) ||
+    /<\/(?:html|body|h1|p|div|title)>/i.test(trimmed)
+  );
+}
+
+/**
+ * Extracts a concise single-line text summary from an HTML error body for console logging.
+ */
+export function extractHtmlErrorSummary(html: string): string {
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const pMatch = html.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+  const parts = [titleMatch?.[1], h1Match?.[1], pMatch?.[1]]
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .map((part) => part.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+  if (parts.length > 0) {
+    return Array.from(new Set(parts)).join(' — ').slice(0, 240);
+  }
+  return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+}
+
+/**
  * Normalizes any error response or exception into a user-friendly NormalizedError
  */
 export function normalizeApiError(error: unknown, fallbackStatus?: number): NormalizedError {
@@ -45,8 +74,13 @@ export function normalizeApiError(error: unknown, fallbackStatus?: number): Norm
 
   // If already an ApiError instance
   if (error instanceof ApiError) {
+    const safeMsg = isHtmlErrorString(error.message)
+      ? status && status === 404
+        ? 'الخدمة المطلوبة غير متوفرة حالياً على الخادم. يرجى المحاولة مرة أخرى.'
+        : 'حدث خطأ أثناء الاتصال بالخادم. يرجى المحاولة مرة أخرى.'
+      : error.message;
     return {
-      message: error.message,
+      message: safeMsg,
       fieldErrors: error.fieldErrors,
       status: error.status,
       raw: error.raw,
@@ -55,20 +89,39 @@ export function normalizeApiError(error: unknown, fallbackStatus?: number): Norm
 
   // If it's a standard JS Error
   if (error instanceof Error) {
-    message = error.message;
+    message = isHtmlErrorString(error.message)
+      ? 'حدث خطأ أثناء الاتصال بالخادم. يرجى المحاولة مرة أخرى.'
+      : error.message;
     if (error.name === 'AbortError' || error.message.includes('timeout')) {
-      message = 'The request timed out. Please check your connection.';
+      message = 'انتهت مهلة الاتصال بالخادم. يرجى التحقق من الشبكة والمحاولة مرة أخرى.';
       status = 408;
     } else if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
-      message = 'Network error. Please ensure the backend server is reachable.';
+      message = 'تعذر الاتصال بالخادم. يرجى التأكد من تشغيل الخادم والمحاولة مرة أخرى.';
       status = 0;
     }
   }
 
-  // If error is a plain string
+  // If error is a plain string (handle HTML error pages safely — never expose raw HTML to UI)
   if (typeof error === 'string') {
+    const trimmed = error.trim();
+    if (isHtmlErrorString(trimmed)) {
+      const summary = extractHtmlErrorSummary(trimmed);
+      console.error('[API HTML Error Response]', { status, summary });
+      const htmlFriendlyMessage =
+        status === 404
+          ? 'الخدمة المطلوبة غير متوفرة حالياً على الخادم (404). يرجى التحقق من الخادم والمحاولة مرة أخرى.'
+          : status && status >= 500
+          ? 'حدث خطأ داخلي في الخادم. يرجى المحاولة مرة أخرى بعد قليل.'
+          : 'حدث خطأ غير متوقع أثناء الاتصال بالخادم. يرجى المحاولة مرة أخرى.';
+      return {
+        message: htmlFriendlyMessage,
+        fieldErrors,
+        status,
+        raw: trimmed,
+      };
+    }
     return {
-      message: error.trim(),
+      message: trimmed,
       fieldErrors,
       status,
       raw: error,
@@ -167,17 +220,17 @@ export function normalizeApiError(error: unknown, fallbackStatus?: number): Norm
     if (status === 400 && message === 'An unexpected error occurred. Please try again.') {
       message = 'بيانات الطلب غير صالحة. يرجى مراجعة البيانات المدخلة وإعادة المحاولة.';
     } else if (status === 401 && message === 'An unexpected error occurred. Please try again.') {
-      message = 'Your session has expired or you are unauthorized. Please sign in.';
+      message = 'انتهت صلاحية الجلسة أو ليست لديك صلاحية. يرجى تسجيل الدخول.';
     } else if (status === 403 && message === 'An unexpected error occurred. Please try again.') {
-      message = 'You do not have permission to perform this action.';
+      message = 'ليست لديك صلاحية لتنفيذ هذا الإجراء.';
     } else if (status === 404 && message === 'An unexpected error occurred. Please try again.') {
-      message = 'The requested resource was not found.';
+      message = 'الخدمة المطلوبة غير متوفرة حالياً على الخادم (404). يرجى المحاولة مرة أخرى.';
     } else if (status === 409 && message === 'An unexpected error occurred. Please try again.') {
-      message = 'A conflict occurred with the current state of the resource.';
+      message = 'يوجد تعارض مع الحالة الحالية للعنصر.';
     } else if (status === 429) {
-      message = 'Too many requests. Please pause a moment before retrying.';
+      message = 'تم إرسال طلبات كثيرة. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.';
     } else if (status >= 500) {
-      message = 'The atelier backend encountered an internal error. Please try again shortly.';
+      message = 'حدث خطأ داخلي في الخادم. يرجى المحاولة مرة أخرى بعد قليل.';
     }
   }
 

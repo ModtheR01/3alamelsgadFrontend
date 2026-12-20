@@ -496,10 +496,17 @@ export function resolveActiveBundles(
 export interface OfferCardPreview {
   offer: BackendOffer;
   isBundle: boolean;
-  previewImage: string | null;
   targetCount: number;
+  productCount: number;
   discountLabelAr: string;
   discountLabelEn: string;
+  primaryValueAr: string;
+  primaryValueEn: string;
+  valueCaptionAr: string;
+  valueCaptionEn: string;
+  originalPriceFormatted: string | null;
+  savingsBadgeAr: string | null;
+  savingsBadgeEn: string | null;
   summaryAr: string;
   summaryEn: string;
   endsAtFormattedAr: string | null;
@@ -733,8 +740,6 @@ export function resolveOfferCardPreview(
     const rawCount =
       bundleSummary?.items.length ??
       ((offer.offer_products || offer.products || []).length + (offer.offer_arwals || []).length);
-    const previewImage =
-      bundleSummary?.items.find((it) => it.product.images?.[0])?.product.images?.[0] || null;
     const bundlePriceNum = Number(offer.bundle_price || bundleSummary?.bundlePrice || 0);
     const formattedBundlePrice = bundlePriceNum.toLocaleString('en-US');
 
@@ -751,11 +756,29 @@ export function resolveOfferCardPreview(
       rawCount === 1 ? 'قطعة واحدة' : rawCount === 2 ? 'قطعتين' : `${rawCount} قطع`;
     const countLabelEn = rawCount === 1 ? '1 piece' : `${rawCount} pieces`;
 
+    const originalPriceFormatted =
+      bundleSummary && bundleSummary.originalTotal > bundlePriceNum
+        ? bundleSummary.originalTotal.toLocaleString('en-US')
+        : null;
+
+    const savingsBadgeAr =
+      bundleSummary && bundleSummary.savingsPercentage > 0
+        ? `وفّر ${bundleSummary.savingsPercentage}%`
+        : bundleSummary && bundleSummary.savingsAmount > 0
+        ? `وفّر ${bundleSummary.savingsAmount.toLocaleString('en-US')} ج.م`
+        : null;
+    const savingsBadgeEn =
+      bundleSummary && bundleSummary.savingsPercentage > 0
+        ? `Save ${bundleSummary.savingsPercentage}%`
+        : bundleSummary && bundleSummary.savingsAmount > 0
+        ? `Save LE ${bundleSummary.savingsAmount.toLocaleString('en-US')}`
+        : null;
+
     return {
       offer,
       isBundle: true,
-      previewImage,
       targetCount: rawCount,
+      productCount: rawCount,
       discountLabelAr:
         bundleSummary && bundleSummary.savingsPercentage > 0
           ? `وفّر ${bundleSummary.savingsPercentage}% • ${formattedBundlePrice} ج.م`
@@ -764,6 +787,13 @@ export function resolveOfferCardPreview(
         bundleSummary && bundleSummary.savingsPercentage > 0
           ? `Save ${bundleSummary.savingsPercentage}% • LE ${formattedBundlePrice}`
           : `Bundle LE ${formattedBundlePrice}`,
+      primaryValueAr: `${formattedBundlePrice} ج.م`,
+      primaryValueEn: `LE ${formattedBundlePrice}`,
+      valueCaptionAr: 'سعر الباقة الثابت',
+      valueCaptionEn: 'Fixed Bundle Price',
+      originalPriceFormatted,
+      savingsBadgeAr,
+      savingsBadgeEn,
       summaryAr:
         rawCount > 0
           ? `باقة متكاملة تضم ${countLabelAr} بسعر ثابت${savingsPartAr}`
@@ -782,26 +812,20 @@ export function resolveOfferCardPreview(
   const rawSubcats = offer.offer_subcategories || offer.subcategories || [];
   const pct = Math.round(Number(offer.percentage || matchedEntries[0]?.effectivePercentage || 0));
 
-  let previewImage =
-    matchedEntries.find((e) => e.product.images?.[0])?.product.images?.[0] || null;
-  if (!previewImage && rawSubcats.length > 0) {
-    const matchedSubIds = new Set(rawSubcats.map((s) => String(s.subcategory_id)));
-    const subImg = (subcategories || []).find(
-      (s) => matchedSubIds.has(String(s.id)) && s.image
-    )?.image;
-    if (subImg) previewImage = subImg;
-  }
-
   const isSubcatOffer =
     offer.target_type === 'SUBCATEGORIES' || (offer.target_type !== 'PRODUCTS' && rawSubcats.length > 0);
-  const targetCount = matchedEntries.length > 0 ? matchedEntries.length : rawSubcats.length;
+  const productCount = matchedEntries.length;
+  const targetCount = productCount > 0 ? productCount : rawSubcats.length;
+  const subNameLookup = new Map(
+    (subcategories || []).map((s) => [String(s.id), { ar: s.name_ar, en: s.name_en }])
+  );
   const subNamesAr = rawSubcats
-    .map((s) => s.name_ar || s.subcategory_name_ar)
+    .map((s) => s.name_ar || s.subcategory_name_ar || subNameLookup.get(String(s.subcategory_id))?.ar)
     .filter(Boolean)
     .slice(0, 2)
     .join('، ');
   const subNamesEn = rawSubcats
-    .map((s) => s.name_en || s.subcategory_name_en)
+    .map((s) => s.name_en || s.subcategory_name_en || subNameLookup.get(String(s.subcategory_id))?.en)
     .filter(Boolean)
     .slice(0, 2)
     .join(', ');
@@ -809,10 +833,17 @@ export function resolveOfferCardPreview(
   return {
     offer,
     isBundle: false,
-    previewImage,
     targetCount,
+    productCount,
     discountLabelAr: pct > 0 ? `خصم ${pct}%` : 'عرض خاص',
     discountLabelEn: pct > 0 ? `${pct}% OFF` : 'Special Offer',
+    primaryValueAr: pct > 0 ? `${pct}%` : 'خصم خاص',
+    primaryValueEn: pct > 0 ? `${pct}%` : 'Special',
+    valueCaptionAr: pct > 0 ? 'خصم مباشر على الأسعار' : 'عرض ترويجي حصري',
+    valueCaptionEn: pct > 0 ? 'Direct Percentage Off' : 'Exclusive Markdown',
+    originalPriceFormatted: null,
+    savingsBadgeAr: null,
+    savingsBadgeEn: null,
     summaryAr: isSubcatOffer
       ? subNamesAr
         ? `تخفيض على ${subNamesAr}${matchedEntries.length > 0 ? ` (${matchedEntries.length} منتج)` : ''}`

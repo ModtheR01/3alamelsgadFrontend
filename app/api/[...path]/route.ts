@@ -24,7 +24,11 @@ async function proxy(request: NextRequest) {
     return NextResponse.json({ detail: 'API_PROXY_TARGET is not configured' }, { status: 500 });
   }
 
-  const forwardedPath = request.nextUrl.pathname.replace(/^\/api/, '');
+  const rawForwardedPath = request.nextUrl.pathname.replace(/^\/api/, '');
+  const forwardedPath =
+    rawForwardedPath.endsWith('/') || rawForwardedPath.includes('.')
+      ? rawForwardedPath
+      : `${rawForwardedPath}/`;
   const destination = `${API_PROXY_TARGET}/api${forwardedPath}${request.nextUrl.search}`;
 
   const headers = new Headers();

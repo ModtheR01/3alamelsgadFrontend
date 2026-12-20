@@ -76,10 +76,15 @@ test('Special Offers Section & Real Backend Discount Architecture', async (t) =>
       'SpecialOffersSection must NOT render navigation arrow buttons'
     );
 
-    // Image container and tag must use ProductCardImage or natural responsive w-full h-auto scaling with zero letterbox padding
+    // Promotion cards are strictly text-first (no ProductCardImage, <img>, or aspect-[4/5] image boxes)
     assert.ok(
-      content.includes('ProductCardImage') || /w-full\s+h-auto\s+block/.test(content),
-      'SpecialOffersSection must use ProductCardImage or w-full h-auto block to allow natural dimensions'
+      content.includes('OfferPromoCard'),
+      'SpecialOffersSection must use OfferPromoCard for text-based promotion presentation'
+    );
+    assert.doesNotMatch(
+      content,
+      /ProductCardImage|<img\b/,
+      'SpecialOffersSection must NOT render ProductCardImage or <img> in promotion cards'
     );
     assert.doesNotMatch(
       content,

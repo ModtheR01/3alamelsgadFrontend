@@ -49,11 +49,16 @@ describe('Global Product Card Images Audit & Verification', () => {
     );
   });
 
-  it('SpecialOffersSection uses ProductCardImage and preserves natural image display', () => {
+  it('SpecialOffersSection uses text-only OfferPromoCard without product images', () => {
     const file = path.join(rootDir, 'components', 'SpecialOffersSection.tsx');
     const content = fs.readFileSync(file, 'utf8');
 
-    assert.ok(content.includes('ProductCardImage'), 'SpecialOffersSection must import and use ProductCardImage');
+    assert.ok(content.includes('OfferPromoCard'), 'SpecialOffersSection must use OfferPromoCard');
+    assert.strictEqual(
+      content.includes('ProductCardImage'),
+      false,
+      'SpecialOffersSection promotion cards must not use ProductCardImage'
+    );
     assert.strictEqual(
       content.includes('aspect-[4/5]'),
       false,

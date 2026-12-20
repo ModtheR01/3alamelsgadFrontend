@@ -157,9 +157,18 @@ export default function ProductsSection({
       try {
         await onToggleNewArrival(itemType, numericId, !currentlyEnabled);
       } catch (err: any) {
-        setNewArrivalToggleError(
-          normalizeApiError(err).message || 'تعذر تحديث حالة "وصل حديثاً" لهذا المنتج.'
-        );
+        console.error('New Arrivals toggle failed:', {
+          itemType,
+          itemId: numericId,
+          status: err?.status,
+          raw: err?.raw ?? err,
+        });
+        const normalized = normalizeApiError(err);
+        const safeUserMessage =
+          err?.status === 404 || !normalized.message
+            ? 'تعذر تحديث حالة وصل حديثاً. يرجى المحاولة مرة أخرى.'
+            : normalized.message;
+        setNewArrivalToggleError(safeUserMessage);
       } finally {
         setTogglingNewArrivalKeys((prev) => {
           const next = { ...prev };
@@ -1100,7 +1109,7 @@ export default function ProductsSection({
                   const primaryImg = p.images?.[0] || null;
 
                   return (
-                    <tr key={p.id} className="hover:bg-[#FAF8F5]/80 transition-colors">
+                    <tr key={`${p.isArawal ? 'arwal' : 'product'}-${p.id}`} className="hover:bg-[#FAF8F5]/80 transition-colors">
                       {/* Product Image & Name */}
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-3">
@@ -1427,7 +1436,7 @@ export default function ProductsSection({
                         null;
 
                       return (
-                        <tr key={archived.id} className="hover:bg-[#FAF8F5]/80 transition-colors">
+                        <tr key={`${(archived as any).isArawal ? 'arwal' : 'product'}-${archived.id}`} className="hover:bg-[#FAF8F5]/80 transition-colors">
                           <td className="py-3 px-4">
                             <div className="flex items-center gap-3">
                               <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-[#FAF8F5] border border-[#EAE3D8] shrink-0 p-1 flex items-center justify-center">

@@ -4,18 +4,14 @@ import React, { useRef, useMemo } from 'react';
 import { useToccoStore } from '@/lib/store';
 import { useLanguage } from '@/lib/context/LanguageContext';
 import {
-  Tag,
   Sparkles,
   AlertCircle,
   RefreshCw,
-  Layers,
-  Calendar,
-  Percent,
   ArrowLeft,
   ArrowRight,
 } from 'lucide-react';
 import { isOfferActive, resolveOfferCardPreview, OfferCardPreview } from '@/lib/offerUtils';
-import { ProductCardImage } from '@/components/ProductCardImage';
+import OfferPromoCard from '@/components/OfferPromoCard';
 
 export function SpecialOffersSection() {
   const {
@@ -28,7 +24,7 @@ export function SpecialOffersSection() {
     isCatalogLoading,
     navigateTo,
   } = useToccoStore();
-  const { t, isRtl, getName } = useLanguage();
+  const { t, isRtl } = useLanguage();
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -163,92 +159,31 @@ export function SpecialOffersSection() {
             ? Array.from({ length: 4 }).map((_, idx) => (
                 <div
                   key={`offer-skeleton-${idx}`}
-                  className="w-[260px] sm:w-[310px] md:w-[330px] shrink-0 animate-pulse flex flex-col snap-start bg-white rounded-2xl border border-[#EAE3D8] overflow-hidden"
+                  className="w-[275px] sm:w-[320px] md:w-[340px] shrink-0 animate-pulse flex flex-col snap-start bg-white rounded-2xl border border-[#EAE3D8] overflow-hidden"
                 >
-                  <div className="w-full aspect-[4/3] bg-[#EFE9DF]" />
-                  <div className="p-4 space-y-2.5">
-                    <div className="h-3 bg-[#EAE3D8] rounded w-1/3" />
-                    <div className="h-5 bg-[#EAE3D8] rounded w-3/4" />
-                    <div className="h-3 bg-[#EAE3D8] rounded w-2/3" />
-                    <div className="h-10 bg-[#EAE3D8] rounded-xl mt-3" />
+                  <div className="h-1 bg-[#EAE3D8]" />
+                  <div className="p-5 sm:p-6 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div className="h-5 bg-[#EFE9DF] rounded-full w-28" />
+                      <div className="h-5 bg-[#EAE3D8] rounded-full w-16" />
+                    </div>
+                    <div className="h-6 bg-[#EAE3D8] rounded w-4/5" />
+                    <div className="h-16 bg-[#F5F0E8] rounded-2xl w-full" />
+                    <div className="h-3.5 bg-[#EAE3D8] rounded w-3/4" />
+                    <div className="h-11 bg-[#EAE3D8] rounded-xl mt-2" />
                   </div>
                 </div>
               ))
-            : promotionCards.map((card) => {
-                const { offer, isBundle, previewImage, endsAtFormattedAr, endsAtFormattedEn } = card;
-                const endsText = isRtl ? endsAtFormattedAr : endsAtFormattedEn;
-
-                return (
-                  <article
-                    key={`promo-card-${offer.id}`}
-                    onClick={() => handleOpenOffer(offer.id)}
-                    className="w-[260px] sm:w-[310px] md:w-[330px] shrink-0 flex flex-col group cursor-pointer snap-start bg-white rounded-2xl border border-[#EAE3D8] hover:border-[#94622D] hover:shadow-lg transition-all duration-300 overflow-hidden"
-                  >
-                    {/* Image Header */}
-                    <div className="relative w-full overflow-hidden bg-[#F7F5F0] rounded-t-2xl">
-                      {previewImage ? (
-                        <ProductCardImage src={previewImage} alt={getName(offer)} />
-                      ) : (
-                        <div className="w-full aspect-[4/3] bg-gradient-to-br from-[#2C1C13] to-[#1C120B] text-white flex flex-col items-center justify-center p-6 text-center">
-                          <div className="w-12 h-12 rounded-full bg-[#C49F74]/20 border border-[#C49F74]/40 flex items-center justify-center mb-2">
-                            {isBundle ? (
-                              <Layers className="w-6 h-6 text-[#EED8BE]" />
-                            ) : (
-                              <Percent className="w-6 h-6 text-[#EED8BE]" />
-                            )}
-                          </div>
-                          <span className="text-xs font-bold text-[#EED8BE]">
-                            {isBundle ? t('باقة التوفير', 'Value Bundle') : t('عرض خصم حصري', 'Exclusive Offer')}
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Primary Discount / Bundle Pill */}
-                      <div className="absolute top-3 start-3 bg-[#94622D] text-white text-[11px] sm:text-xs font-bold px-3 py-1 rounded-full shadow-xs select-none z-10">
-                        {isRtl ? card.discountLabelAr : card.discountLabelEn}
-                      </div>
-
-                      {/* Promotion Type Badge */}
-                      <div className="absolute bottom-2.5 end-2.5 bg-[#21160F]/85 text-[#FAF7F2] text-[10px] font-semibold px-2.5 py-1 rounded-lg backdrop-blur-xs flex items-center gap-1 select-none z-10">
-                        {isBundle ? <Layers className="w-3 h-3 text-[#EED8BE]" /> : <Tag className="w-3 h-3 text-[#EED8BE]" />}
-                        <span>{isBundle ? t('باقة بسعر ثابت', 'Fixed-Price Bundle') : t('خصم نسبة مئوية', 'Percentage Discount')}</span>
-                      </div>
-                    </div>
-
-                    {/* Promotion Details */}
-                    <div className="p-4 flex-1 flex flex-col justify-between bg-white">
-                      <div className="space-y-1.5">
-                        <h3 className="text-sm sm:text-base font-bold text-[#1C1A19] group-hover:text-[#94622D] transition-colors line-clamp-2 leading-snug">
-                          {getName(offer)}
-                        </h3>
-
-                        <p className="text-xs text-[#6F5D4F] leading-relaxed line-clamp-2">
-                          {isRtl ? card.summaryAr : card.summaryEn}
-                        </p>
-
-                        {endsText && (
-                          <div className="pt-1 flex items-center gap-1.5 text-[11px] text-[#8A796B]">
-                            <Calendar className="w-3.5 h-3.5 text-[#94622D]" />
-                            <span>{t(`ساري حتى ${endsText}`, `Valid until ${endsText}`)}</span>
-                          </div>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleOpenOffer(offer.id);
-                        }}
-                        className="w-full mt-4 py-2.5 px-4 bg-[#241710] group-hover:bg-[#94622D] text-white text-xs sm:text-sm font-semibold transition-all duration-200 rounded-xl touch-manipulation min-h-[40px] flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <span>{t('اكتشف العرض', 'Explore Offer')}</span>
-                        {isRtl ? <ArrowLeft className="w-3.5 h-3.5" /> : <ArrowRight className="w-3.5 h-3.5" />}
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+            : promotionCards.map((card) => (
+                <OfferPromoCard
+                  key={`promo-card-${card.offer.id}`}
+                  card={card}
+                  headingLevel="h3"
+                  ctaLabel={t('اكتشف العرض', 'Explore Offer')}
+                  onExplore={handleOpenOffer}
+                  className="w-[275px] sm:w-[320px] md:w-[340px] shrink-0 snap-start"
+                />
+              ))}
         </div>
       </div>
     </section>

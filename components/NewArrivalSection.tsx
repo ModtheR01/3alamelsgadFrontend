@@ -277,7 +277,7 @@ export default function NewArrivalSection() {
 
                 return (
                   <article
-                    key={product.id}
+                    key={`${product.isArawal ? 'arwal' : 'product'}-${product.id}`}
                     onClick={() => handleCardClick(product.id)}
                     className="w-[195px] sm:w-[250px] md:w-[270px] lg:w-[280px] shrink-0 flex flex-col group cursor-pointer snap-start"
                   >
