@@ -24,10 +24,14 @@ test('Special Offers Section & Real Backend Discount Architecture', async (t) =>
       'SpecialOffersSection must display attractive Arabic subtitle'
     );
 
-    // CTA button: «تسوق العرض»
+    // CTA button: «اكتشف العرض» & promotion navigation
     assert.ok(
-      content.includes('تسوق العرض'),
-      'SpecialOffersSection must contain prominent «تسوق العرض» action button'
+      content.includes('اكتشف العرض'),
+      'SpecialOffersSection must contain prominent «اكتشف العرض» action button'
+    );
+    assert.ok(
+      content.includes("navigateTo('offer-detail'"),
+      'SpecialOffersSection promotion cards must navigate to offer-detail'
     );
 
     // Touch Scrolling Safety: Must have pan-x pan-y and overscrollBehaviorX contain

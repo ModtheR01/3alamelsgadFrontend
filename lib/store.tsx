@@ -580,6 +580,7 @@ export type AppView =
   | 'home'
   | 'shop'
   | 'offers'
+  | 'offer-detail'
   | 'product'
   | 'custom-design'
   | 'b2b'
@@ -605,15 +606,17 @@ interface StoreContextType {
   selectedProductId: string | null;
   selectedCategoryId: string | null;
   selectedSubcategoryId: string | null;
+  selectedOfferId: string | null;
   setSelectedProductId: (id: string | null) => void;
   setSelectedCategoryId: (id: string | null) => void;
   setSelectedSubcategoryId: (id: string | null) => void;
+  setSelectedOfferId: (id: string | null) => void;
   searchQuery: string;
   isCartDrawerOpen: boolean;
   setIsCartDrawerOpen: (open: boolean) => void;
   navigateTo: (
     view: AppView,
-    options?: { productId?: string; categoryId?: string; subcategoryId?: string }
+    options?: { productId?: string; categoryId?: string; subcategoryId?: string; offerId?: string }
   ) => void;
   setSearchQuery: (query: string) => void;
 
@@ -641,6 +644,11 @@ interface StoreContextType {
   newArrivalsError: string | null;
   reloadNewArrivals: () => Promise<void>;
   saveNewArrivals: (entries: NewArrivalUpdateEntry[]) => Promise<void>;
+  toggleNewArrival: (
+    itemType: 'product' | 'arwal',
+    itemId: number,
+    isNewArrival: boolean
+  ) => Promise<void>;
   isEventsLoading: boolean;
   isProjectsLoading: boolean;
   cart: CartItem[];
@@ -722,6 +730,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string | null>(null);
+  const [selectedOfferId, setSelectedOfferId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isCartDrawerOpen, setIsCartDrawerOpen] = useState<boolean>(false);
 
@@ -788,6 +797,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setNewArrivalEntries(Array.isArray(res?.items) ? res.items : []);
     setNewArrivalsError(null);
   }, []);
+
+  const toggleNewArrival = useCallback(
+    async (itemType: 'product' | 'arwal', itemId: number, isNewArrival: boolean) => {
+      const res = await dashboardService.toggleNewArrival({
+        item_type: itemType,
+        item_id: itemId,
+        is_new_arrival: isNewArrival,
+      });
+      setNewArrivalEntries(Array.isArray(res?.items) ? res.items : []);
+      setNewArrivalsError(null);
+    },
+    []
+  );
 
   const [isEventsLoading, setIsEventsLoading] = useState(true);
   const [isProjectsLoading, setIsProjectsLoading] = useState(true);
@@ -966,13 +988,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const navigateTo = useCallback(
     (
       view: AppView,
-      options?: { productId?: string; categoryId?: string; subcategoryId?: string }
+      options?: { productId?: string; categoryId?: string; subcategoryId?: string; offerId?: string }
     ) => {
       const targetView = view === 'dashboard' ? 'admin' : view;
       setActiveView(targetView);
       if (options?.productId !== undefined) setSelectedProductId(options.productId);
       if (options?.categoryId !== undefined) setSelectedCategoryId(options.categoryId);
       if (options?.subcategoryId !== undefined) setSelectedSubcategoryId(options.subcategoryId);
+      if (options?.offerId !== undefined) setSelectedOfferId(options.offerId);
 
       // Scroll to top on navigation & update URL pathname
       if (typeof window !== 'undefined') {
@@ -981,52 +1004,53 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             window.history.pushState(null, '', '/dashboard');
           }
         } else if (window.location.pathname.startsWith('/dashboard') || window.location.pathname.startsWith('/admin')) {
+          if (targetView === 'offers') {
+            window.location.href = '/offers';
+            return;
+          }
+          if (targetView === 'offer-detail' && options?.offerId) {
+            window.location.href = `/offers/${options.offerId}`;
+            return;
+          }
           const params = new URLSearchParams();
           if (targetView !== 'home') params.set('route', targetView);
           if (options?.productId) params.set('product', options.productId);
           if (options?.categoryId) params.set('category', options.categoryId);
           if (options?.subcategoryId) params.set('subcategory', options.subcategoryId);
+          if (options?.offerId) params.set('offer', options.offerId);
           const queryString = params.toString();
           window.location.href = queryString ? `/?${queryString}` : '/';
           return;
+        } else if (targetView === 'offers') {
+          if (window.location.pathname !== '/offers' || window.location.search) {
+            window.history.pushState(null, '', '/offers');
+          }
+        } else if (targetView === 'offer-detail') {
+          const oid = options?.offerId;
+          const targetPath = oid ? `/offers/${oid}` : '/offers';
+          if (window.location.pathname !== targetPath || window.location.search) {
+            window.history.pushState(null, '', targetPath);
+          }
         } else {
-          const url = new URL(window.location.href);
+          const url = new URL(window.location.origin);
           if (targetView === 'home') {
-            url.searchParams.delete('route');
-            url.searchParams.delete('product');
-            url.searchParams.delete('category');
-            url.searchParams.delete('subcategory');
-            url.searchParams.delete('offers');
-            url.searchParams.delete('view');
+            window.history.pushState(null, '', '/');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            return;
           } else if (targetView === 'shop') {
             url.searchParams.set('route', 'shop');
-            url.searchParams.delete('product');
-            if (options?.categoryId !== undefined) {
-              if (options.categoryId && options.categoryId !== 'all') {
-                url.searchParams.set('category', options.categoryId);
-              } else {
-                url.searchParams.delete('category');
-              }
+            if (options?.categoryId && options.categoryId !== 'all') {
+              url.searchParams.set('category', options.categoryId);
             }
-            if (options?.subcategoryId !== undefined) {
-              if (options.subcategoryId && options.subcategoryId !== 'all') {
-                url.searchParams.set('subcategory', options.subcategoryId);
-              } else {
-                url.searchParams.delete('subcategory');
-              }
+            if (options?.subcategoryId && options.subcategoryId !== 'all') {
+              url.searchParams.set('subcategory', options.subcategoryId);
             }
           } else if (targetView === 'product') {
-            url.searchParams.delete('route');
             if (options?.productId) {
               url.searchParams.set('product', options.productId);
             }
           } else {
             url.searchParams.set('route', targetView);
-            url.searchParams.delete('product');
-            url.searchParams.delete('category');
-            url.searchParams.delete('subcategory');
-            url.searchParams.delete('offers');
-            url.searchParams.delete('view');
           }
           window.history.pushState(null, '', url.pathname + (url.search ? url.search : ''));
         }
@@ -2178,9 +2202,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         selectedProductId,
         selectedCategoryId,
         selectedSubcategoryId,
+        selectedOfferId,
         setSelectedProductId,
         setSelectedCategoryId,
         setSelectedSubcategoryId,
+        setSelectedOfferId,
         searchQuery,
         isCartDrawerOpen,
         setIsCartDrawerOpen,
@@ -2209,6 +2235,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         newArrivalsError,
         reloadNewArrivals,
         saveNewArrivals,
+        toggleNewArrival,
         isEventsLoading,
         isProjectsLoading,
         cart,

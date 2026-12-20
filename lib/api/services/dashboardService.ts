@@ -3,6 +3,8 @@ import {
   DashboardSettings,
   DashboardSettingsPatch,
   NewArrivalsResponse,
+  NewArrivalToggleRequest,
+  NewArrivalToggleResponse,
   NewArrivalUpdateEntry,
 } from '@/types/dashboard';
 
@@ -21,5 +23,9 @@ export const dashboardService = {
 
   async updateNewArrivals(items: NewArrivalUpdateEntry[]): Promise<NewArrivalsResponse> {
     return apiClient.put<NewArrivalsResponse>('/dashboard/new-arrivals/', { items });
+  },
+
+  async toggleNewArrival(data: NewArrivalToggleRequest): Promise<NewArrivalToggleResponse> {
+    return apiClient.post<NewArrivalToggleResponse>('/dashboard/new-arrivals/toggle/', data);
   },
 };

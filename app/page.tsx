@@ -16,28 +16,8 @@ import {
 } from '@/components/HomeSections';
 import HomeCategoriesSection from '@/components/HomeCategoriesSection';
 import SpecialOffersSection from '@/components/SpecialOffersSection';
-import OffersView from '@/components/OffersView';
-import ShopCatalog from '@/components/ShopCatalog';
-import ProductDetailView from '@/components/ProductDetailView';
-import CustomDesignView from '@/components/CustomDesignView';
-import B2BView from '@/components/B2BView';
-import OurStoryView from '@/components/OurStoryView';
-import EventsView from '@/components/EventsView';
-import ProjectsView from '@/components/ProjectsView';
-import CheckoutView from '@/components/CheckoutView';
-import OrderConfirmationView from '@/components/OrderConfirmationView';
-import AccountView from '@/components/AccountView';
-import AdminDashboard from '@/components/AdminDashboard';
-import {
-  ShippingView,
-  ReturnsView,
-  FaqView,
-  ContactView,
-  PrivacyView,
-  TermsView,
-} from '@/components/ContentPages';
+import SecondaryStorefrontView from '@/components/SecondaryStorefrontView';
 import { toWhatsAppNumber } from '@/lib/utils';
-import { MessageCircle } from 'lucide-react';
 
 function AlamelsgadApp() {
   const { activeView, navigateTo, syncGuestCart, settings } = useToccoStore();
@@ -72,9 +52,17 @@ function AlamelsgadApp() {
       const productParam = params.get('product');
       const categoryParam = params.get('category');
       const subcategoryParam = params.get('subcategory');
+      const offerParam = params.get('offer');
+      const offerPathMatch = pathname.match(/^offers\/([^/]+)$/);
 
       if (pathname === 'dashboard' || pathname === 'admin' || routeParam === 'dashboard' || routeParam === 'admin') {
         navigateTo('admin');
+      } else if (offerPathMatch) {
+        navigateTo('offer-detail', { offerId: decodeURIComponent(offerPathMatch[1]) });
+      } else if (pathname === 'offers' || routeParam === 'offers') {
+        navigateTo('offers');
+      } else if (routeParam === 'offer-detail' && offerParam) {
+        navigateTo('offer-detail', { offerId: offerParam });
       } else if (productParam) {
         navigateTo('product', { productId: productParam });
       } else if (pathname === 'shop' || routeParam === 'shop' || categoryParam || subcategoryParam) {
@@ -103,7 +91,7 @@ function AlamelsgadApp() {
 
       {/* Main Content Body */}
       <main className="flex-1">
-        {activeView === 'home' && (
+        {activeView === 'home' ? (
           <div>
             <HomeHero />
             <NewArrivalSection />
@@ -112,43 +100,9 @@ function AlamelsgadApp() {
             <StoryTeaserSection />
             <CustomersReviewsSection />
           </div>
+        ) : (
+          <SecondaryStorefrontView activeView={activeView} />
         )}
-
-        {activeView === 'shop' && <ShopCatalog />}
-
-        {activeView === 'offers' && <OffersView />}
-
-        {activeView === 'product' && <ProductDetailView />}
-
-        {activeView === 'custom-design' && <CustomDesignView />}
-
-        {activeView === 'b2b' && <B2BView />}
-
-        {activeView === 'our-story' && <OurStoryView />}
-
-        {activeView === 'events' && <EventsView />}
-
-        {activeView === 'projects' && <ProjectsView />}
-
-        {activeView === 'checkout' && <CheckoutView />}
-
-        {activeView === 'confirmation' && <OrderConfirmationView />}
-
-        {activeView === 'account' && <AccountView />}
-
-        {activeView === 'admin' && <AdminDashboard />}
-
-        {activeView === 'shipping' && <ShippingView />}
-
-        {activeView === 'returns' && <ReturnsView />}
-
-        {activeView === 'faq' && <FaqView />}
-
-        {activeView === 'contact' && <ContactView />}
-
-        {activeView === 'privacy' && <PrivacyView />}
-
-        {activeView === 'terms' && <TermsView />}
       </main>
 
       {/* Footer */}

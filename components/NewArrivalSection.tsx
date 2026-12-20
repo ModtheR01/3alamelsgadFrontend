@@ -186,49 +186,76 @@ export default function NewArrivalSection() {
 
   const isSectionLoading = isNewArrivalsLoading || (isCatalogLoading && newArrivals.length === 0);
 
-  if (newArrivals.length === 0 && !isSectionLoading && !newArrivalsError) {
-    return null;
-  }
-
   return (
     <section
       id="new-arrival-section"
       className="py-10 sm:py-14 bg-white border-b border-[#EAE3D8] overflow-hidden"
     >
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Section Title — Clean, minimal, left/start aligned */}
-        <div className="mb-6 sm:mb-8">
+        {/* Section Title — Clean, minimal, start-aligned */}
+        <div className="mb-6 sm:mb-8 flex items-end justify-between gap-4">
           <h2 className="text-2xl sm:text-3xl lg:text-4xl font-normal text-[#1C1A19] tracking-tight">
             {t('وصل حديثاً', 'New arrival')}
           </h2>
+          {newArrivals.length > 0 && (
+            <button
+              type="button"
+              onClick={() => navigateTo('shop')}
+              className="text-xs sm:text-sm font-medium text-[#94622D] hover:text-[#7D5225] transition-colors cursor-pointer shrink-0"
+            >
+              {t('تسوق الكل', 'View all')}
+            </button>
+          )}
         </div>
 
-        {/* Carousel / Slider Track — Smooth Mouse Drag (Desktop) & Native Dual-Axis Touch Gesture (Mobile) */}
-        <div
-          ref={scrollContainerRef}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUpOrLeave}
-          onMouseLeave={handleMouseUpOrLeave}
-          className="flex gap-4 sm:gap-6 overflow-x-auto scrollbar-none pb-4 select-none lg:cursor-grab lg:active:cursor-grabbing snap-x snap-proximity scroll-smooth"
-          style={{
-            WebkitOverflowScrolling: 'touch',
-            touchAction: 'pan-x pan-y',
-            overscrollBehaviorX: 'contain',
-          }}
-        >
-          {newArrivalsError && newArrivals.length === 0 ? (
-            <div className="w-full py-10 px-6 rounded-2xl bg-[#FAF8F5] border border-[#EAE3D8] text-center space-y-3">
-              <p className="text-sm text-[#736B63]">{newArrivalsError}</p>
+        {newArrivalsError && newArrivals.length === 0 ? (
+          <div className="w-full py-10 px-6 rounded-2xl bg-[#FAF8F5] border border-[#EAE3D8] text-center space-y-3">
+            <p className="text-sm text-[#736B63]">{newArrivalsError}</p>
+            <button
+              type="button"
+              onClick={reloadNewArrivals}
+              className="px-4 py-2 rounded-lg bg-[#241710] text-white text-xs font-bold hover:bg-[#3D291D] transition-colors"
+            >
+              {t('إعادة المحاولة', 'Try Again')}
+            </button>
+          </div>
+        ) : !isSectionLoading && newArrivals.length === 0 ? (
+          <div className="w-full py-10 sm:py-12 px-6 rounded-2xl bg-[#FAF7F2] border border-[#EAE3D8] text-center space-y-3">
+            <h3 className="text-base sm:text-lg font-semibold text-[#1C1A19]">
+              {t('تشكيلة وصل حديثاً قيد التجهيز', 'New Arrivals Selection Coming Soon')}
+            </h3>
+            <p className="text-xs sm:text-sm text-[#736B63] max-w-md mx-auto leading-relaxed">
+              {t(
+                'يتم تحديث قائمة المنتجات المختارة لوصل حديثاً من لوحة التحكم. يمكنك تصفح الكتالوج الكامل الآن لاكتشاف أحدث التشكيلات.',
+                'Curated new arrivals will appear here as soon as items are selected from the dashboard. Browse our full collection in the meantime.'
+              )}
+            </p>
+            <div className="pt-1">
               <button
                 type="button"
-                onClick={reloadNewArrivals}
-                className="px-4 py-2 rounded-lg bg-[#241710] text-white text-xs font-bold hover:bg-[#3D291D] transition-colors"
+                onClick={() => navigateTo('shop')}
+                className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-[#241710] hover:bg-[#3D291D] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
               >
-                {t('إعادة المحاولة', 'Try Again')}
+                {t('تصفح جميع السجاد', 'Explore All Carpets')}
               </button>
             </div>
-          ) : isSectionLoading && newArrivals.length === 0
+          </div>
+        ) : (
+          /* Carousel / Slider Track — Smooth Mouse Drag (Desktop) & Native Dual-Axis Touch Gesture (Mobile) */
+          <div
+            ref={scrollContainerRef}
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUpOrLeave}
+            onMouseLeave={handleMouseUpOrLeave}
+            className="flex gap-4 sm:gap-6 overflow-x-auto scrollbar-none pb-4 select-none lg:cursor-grab lg:active:cursor-grabbing snap-x snap-proximity scroll-smooth"
+            style={{
+              WebkitOverflowScrolling: 'touch',
+              touchAction: 'pan-x pan-y',
+              overscrollBehaviorX: 'contain',
+            }}
+          >
+            {isSectionLoading && newArrivals.length === 0
             ? // Loading skeleton cards
               Array.from({ length: 6 }).map((_, idx) => (
                 <div
@@ -313,7 +340,8 @@ export default function NewArrivalSection() {
                   </article>
                 );
               })}
-        </div>
+          </div>
+        )}
       </div>
     </section>
   );

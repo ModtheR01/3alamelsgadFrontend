@@ -37,46 +37,67 @@ test('2. Admin Dashboard product table & cards cleanup (no fake stock/featured U
   assert.ok(overviewSection.includes('isOfferActive(o)'));
 });
 
-test('3. New Arrivals full Dashboard control & Storefront API-first wiring', () => {
-  const newArrivalsAdmin = readRel('components/admin/NewArrivalsSection.tsx');
-  assert.ok(newArrivalsAdmin.includes('handleMoveEntry'));
-  assert.ok(newArrivalsAdmin.includes('handleAddEntry'));
-  assert.ok(newArrivalsAdmin.includes('handleRemoveEntry'));
-  assert.ok(newArrivalsAdmin.includes('onSave(draftEntries)'));
+test('3. New Arrivals homepage restoration & individual Dashboard table toggle column', () => {
+  assert.ok(
+    !fs.existsSync(path.join(ROOT_DIR, 'components', 'admin', 'NewArrivalsSection.tsx')),
+    'Duplicate standalone NewArrivalsSection screen must be removed'
+  );
+
+  const productsSection = readRel('components/admin/ProductsSection.tsx');
+  assert.ok(productsSection.includes('وصل حديثاً'));
+  assert.ok(productsSection.includes('New Arrivals'));
+  assert.ok(productsSection.includes('handleToggleProductNewArrival'));
+  assert.ok(productsSection.includes('togglingNewArrivalKeys'));
+  assert.ok(productsSection.includes('role="switch"'));
 
   const adminLayout = readRel('components/admin/AdminLayout.tsx');
-  assert.ok(adminLayout.includes("'new-arrivals'"));
+  assert.ok(!adminLayout.includes("'new-arrivals'"));
 
   const adminDashboard = readRel('components/AdminDashboard.tsx');
-  assert.ok(adminDashboard.includes('NewArrivalsSection'));
-  assert.ok(adminDashboard.includes("activeSection === 'new-arrivals'"));
+  assert.ok(adminDashboard.includes('toggleNewArrival'));
+  assert.ok(!adminDashboard.includes("activeSection === 'new-arrivals'"));
 
   const newArrivalStorefront = readRel('components/NewArrivalSection.tsx');
   assert.ok(newArrivalStorefront.includes('newArrivals'));
   assert.ok(newArrivalStorefront.includes('isNewArrivalsLoading'));
+  assert.ok(newArrivalStorefront.includes('تشكيلة وصل حديثاً قيد التجهيز'));
   assert.ok(!newArrivalStorefront.includes('setOffers'));
 });
 
-test('4. Promotions premium experience (Percentage + Fixed-Price Bundles + OffersView)', () => {
+test('4. Promotions 2-step navigation (Promotion Cards -> /offers/[id] -> Only promotion products)', () => {
   const offersView = readRel('components/OffersView.tsx');
-  assert.ok(offersView.includes('resolveActiveBundles'));
-  assert.ok(offersView.includes('calculateProductPricing'));
-  assert.ok(offersView.includes("cartItemType: 'bundle'"));
+  assert.ok(offersView.includes('resolveOfferCardPreview'));
+  assert.ok(offersView.includes("navigateTo('offer-detail'"));
+  assert.ok(offersView.includes('اكتشف العرض'));
 
   const specialOffers = readRel('components/SpecialOffersSection.tsx');
   assert.ok(!specialOffers.includes('متوفر في المعرض والمخزن'));
-  assert.ok(specialOffers.includes('resolveActiveBundles'));
+  assert.ok(specialOffers.includes('resolveOfferCardPreview'));
+  assert.ok(specialOffers.includes("navigateTo('offer-detail'"));
   assert.ok(specialOffers.includes("navigateTo('offers')"));
 
+  const offerDetailView = readRel('components/OfferDetailView.tsx');
+  assert.ok(offerDetailView.includes('resolveOfferDetailProducts'));
+  assert.ok(offerDetailView.includes('resolveActiveBundles'));
+  assert.ok(offerDetailView.includes('isOfferActive'));
+  assert.ok(offerDetailView.includes("offerService"));
+
+  const offerUtils = readRel('lib/offerUtils.ts');
+  assert.ok(offerUtils.includes('export function resolveOfferDetailProducts'));
+  assert.ok(offerUtils.includes('export function resolveOfferCardPreview'));
+
+  assert.ok(fs.existsSync(path.join(ROOT_DIR, 'app', 'offers', 'page.tsx')));
+  assert.ok(fs.existsSync(path.join(ROOT_DIR, 'app', 'offers', '[id]', 'page.tsx')));
+
   const appPage = readRel('app/page.tsx');
-  assert.ok(appPage.includes("activeView === 'offers'"));
-  assert.ok(appPage.includes('<OffersView />'));
+  assert.ok(appPage.includes('SecondaryStorefrontView'));
 
   const navbar = readRel('components/Navbar.tsx');
   assert.ok(navbar.includes('nav-link-offers'));
+  assert.ok(navbar.includes("activeView === 'offer-detail'"));
 
   const detailView = readRel('components/ProductDetailView.tsx');
-  assert.match(detailView, /resolveActiveOfferForProduct\(\s*product,\s*offers,\s*selectedSize\?\.id\s*\)/);
+  assert.match(detailView, /resolveActiveOfferForProduct\(\s*product,\s*offers,\s*isArawalProduct\s*\?\s*null\s*:\s*selectedSize\?\.id\s*\)/);
   assert.match(detailView, /resolveActiveOfferForProduct\(\s*product,\s*offers,\s*s\.id\s*\)/);
   assert.ok(detailView.includes('resolveActiveBundles'));
 });

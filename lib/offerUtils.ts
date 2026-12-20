@@ -1,4 +1,5 @@
 import { Product } from '@/types';
+import { BackendSubcategory } from '@/types/category';
 import { BackendOffer } from '@/types/offer';
 
 export const BUSINESS_TIME_ZONE = 'Africa/Cairo';
@@ -249,10 +250,29 @@ export function resolveActiveOfferForProduct(
     }
   }
 
-  // 2. Priority 2: Product-specific targets (Applies only when no active subcategory promotion exists)
+  // 2. Priority 2: Product- or Arwal-specific targets (Applies only when no active subcategory promotion exists)
   const productMatches: { offer: BackendOffer; discountPercentage: number }[] = [];
   for (const offer of percentageOffers) {
     if (offer.target_type && offer.target_type !== 'PRODUCTS') continue;
+    if (product.isArawal) {
+      const rawArwalTargets = offer.offer_arwals || (offer as any).arwals || [];
+      for (const aTarget of rawArwalTargets) {
+        if (String(aTarget.arwal_id) !== productIdStr && String((aTarget as any).id) !== productIdStr) {
+          continue;
+        }
+        const targetPct =
+          aTarget.discount_percentage !== undefined &&
+          aTarget.discount_percentage !== null &&
+          aTarget.discount_percentage !== ''
+            ? Number(aTarget.discount_percentage)
+            : Number(offer.percentage || 0);
+        if (targetPct > 0) {
+          productMatches.push({ offer, discountPercentage: Math.round(targetPct) });
+        }
+      }
+      continue;
+    }
+
     const rawTargets = offer.offer_products || offer.products || [];
     const matchingTargets = rawTargets.filter((t: any) => {
       const idMatches = String(t.product_id) === productIdStr || String(t.id) === productIdStr;
@@ -473,6 +493,29 @@ export function resolveActiveBundles(
   return resolved;
 }
 
+export interface OfferCardPreview {
+  offer: BackendOffer;
+  isBundle: boolean;
+  previewImage: string | null;
+  targetCount: number;
+  discountLabelAr: string;
+  discountLabelEn: string;
+  summaryAr: string;
+  summaryEn: string;
+  endsAtFormattedAr: string | null;
+  endsAtFormattedEn: string | null;
+  bundleSummary: ResolvedBundleOffer | null;
+}
+
+export interface OfferDetailProductEntry {
+  product: Product;
+  effectivePercentage: number;
+  targetedSizeIds: string[] | null;
+  baseOriginalPrice: number;
+  discountedPrice: number;
+  savingsAmount: number;
+}
+
 /**
  * Formats an offer boundary ISO timestamp or YYYY-MM-DD date into a human-friendly calendar date
  * in the Africa/Cairo business timezone.
@@ -500,4 +543,292 @@ export function formatOfferBusinessDate(
   } catch {
     return toBusinessDateInput(trimmed) || null;
   }
+}
+
+/**
+ * Resolves ONLY the catalog products & arwals genuinely associated with a PERCENTAGE offer
+ * according to the backend database relationships (`offer_subcategories` or `offer_products` / `offer_arwals`).
+ * Never infers membership from pre-existing product prices.
+ */
+export function resolveOfferDetailProducts(
+  offer: BackendOffer,
+  products: Product[]
+): OfferDetailProductEntry[] {
+  if (!offer || offer.offer_type !== 'PERCENTAGE') return [];
+
+  const activeProducts = (products || []).filter(
+    (p) => p.isPublished !== false && !(p as any).deleted_at
+  );
+  const rawSubcats = offer.offer_subcategories || offer.subcategories || [];
+  const rawProdTargets = offer.offer_products || offer.products || [];
+  const rawArwalTargets = offer.offer_arwals || [];
+  const defaultPct = Math.round(Number(offer.percentage || 0));
+  const entries: OfferDetailProductEntry[] = [];
+
+  const isSubcategoryTarget =
+    offer.target_type === 'SUBCATEGORIES' ||
+    (offer.target_type !== 'PRODUCTS' && rawSubcats.length > 0 && rawProdTargets.length === 0);
+
+  if (isSubcategoryTarget) {
+    const subcatPctMap = new Map<string, number>();
+    for (const sc of rawSubcats) {
+      const pct =
+        sc.discount_percentage !== undefined &&
+        sc.discount_percentage !== null &&
+        sc.discount_percentage !== ''
+          ? Math.round(Number(sc.discount_percentage))
+          : defaultPct;
+      if (pct > 0) {
+        subcatPctMap.set(String(sc.subcategory_id), pct);
+      }
+    }
+
+    for (const product of activeProducts) {
+      const subIds = (product.subcategoryIds || []).map(String);
+      const matchedPcts = subIds
+        .map((id) => subcatPctMap.get(id))
+        .filter((pct): pct is number => typeof pct === 'number' && pct > 0);
+      if (matchedPcts.length === 0) continue;
+
+      const effectivePercentage = Math.max(...matchedPcts);
+      const baseOriginalPrice = product.isArawal
+        ? Number(product.arawalUnitPricePerMeter ?? product.price ?? 0)
+        : Number(product.originalPrice ?? product.price ?? 0);
+      const discountedPrice =
+        baseOriginalPrice > 0
+          ? Math.max(0, Math.round(baseOriginalPrice * (1 - effectivePercentage / 100)))
+          : 0;
+      const savingsAmount =
+        baseOriginalPrice > discountedPrice ? baseOriginalPrice - discountedPrice : 0;
+
+      entries.push({
+        product,
+        effectivePercentage,
+        targetedSizeIds: null,
+        baseOriginalPrice,
+        discountedPrice,
+        savingsAmount,
+      });
+    }
+
+    return entries;
+  }
+
+  // Product-scoped targets
+  const productTargetsMap = new Map<string, typeof rawProdTargets>();
+  for (const target of rawProdTargets) {
+    const key = String(target.product_id);
+    const list = productTargetsMap.get(key) || [];
+    list.push(target);
+    productTargetsMap.set(key, list);
+  }
+
+  for (const product of activeProducts) {
+    if (product.isArawal) continue;
+    const matchedTargets = productTargetsMap.get(String(product.id));
+    if (!matchedTargets || matchedTargets.length === 0) continue;
+
+    const specificSizeIds = matchedTargets
+      .map((t) => (t.size_id !== undefined && t.size_id !== null ? String(t.size_id) : null))
+      .filter((id): id is string => Boolean(id));
+    const hasUniversalTarget = matchedTargets.some(
+      (t) => t.size_id === undefined || t.size_id === null
+    );
+    const targetedSizeIds = hasUniversalTarget
+      ? null
+      : Array.from(new Set(specificSizeIds));
+
+    const effectivePercentage = Math.max(
+      ...matchedTargets.map((t) =>
+        t.discount_percentage !== undefined &&
+        t.discount_percentage !== null &&
+        t.discount_percentage !== ''
+          ? Math.round(Number(t.discount_percentage))
+          : defaultPct
+      )
+    );
+    if (effectivePercentage <= 0) continue;
+
+    let baseOriginalPrice = Number(product.originalPrice ?? product.price ?? 0);
+    if (targetedSizeIds && targetedSizeIds.length > 0 && product.sizes && product.sizes.length > 0) {
+      const eligibleSizePrices = product.sizes
+        .filter((s) => targetedSizeIds.includes(String(s.id)))
+        .map((s) => Number(s.originalPrice ?? s.price ?? 0))
+        .filter((p) => Number.isFinite(p) && p > 0);
+      if (eligibleSizePrices.length > 0) {
+        baseOriginalPrice = Math.min(...eligibleSizePrices);
+      }
+    }
+
+    const discountedPrice =
+      baseOriginalPrice > 0
+        ? Math.max(0, Math.round(baseOriginalPrice * (1 - effectivePercentage / 100)))
+        : 0;
+    const savingsAmount =
+      baseOriginalPrice > discountedPrice ? baseOriginalPrice - discountedPrice : 0;
+
+    entries.push({
+      product,
+      effectivePercentage,
+      targetedSizeIds,
+      baseOriginalPrice,
+      discountedPrice,
+      savingsAmount,
+    });
+  }
+
+  // Arwal-scoped targets
+  if (rawArwalTargets.length > 0) {
+    const arwalTargetsMap = new Map<string, (typeof rawArwalTargets)[number]>();
+    for (const aTarget of rawArwalTargets) {
+      arwalTargetsMap.set(String(aTarget.arwal_id), aTarget);
+    }
+
+    for (const product of activeProducts) {
+      if (!product.isArawal) continue;
+      const matched = arwalTargetsMap.get(String(product.id));
+      if (!matched) continue;
+      const effectivePercentage =
+        matched.discount_percentage !== undefined &&
+        matched.discount_percentage !== null &&
+        matched.discount_percentage !== ''
+          ? Math.round(Number(matched.discount_percentage))
+          : defaultPct;
+      if (effectivePercentage <= 0) continue;
+
+      const baseOriginalPrice = Number(product.arawalUnitPricePerMeter ?? product.price ?? 0);
+      const discountedPrice =
+        baseOriginalPrice > 0
+          ? Math.max(0, Math.round(baseOriginalPrice * (1 - effectivePercentage / 100)))
+          : 0;
+
+      entries.push({
+        product,
+        effectivePercentage,
+        targetedSizeIds: null,
+        baseOriginalPrice,
+        discountedPrice,
+        savingsAmount: baseOriginalPrice > discountedPrice ? baseOriginalPrice - discountedPrice : 0,
+      });
+    }
+  }
+
+  return entries;
+}
+
+/**
+ * Builds card summary metadata for a single backend promotion (listing cards & homepage showcase).
+ */
+export function resolveOfferCardPreview(
+  offer: BackendOffer,
+  products: Product[],
+  subcategories: BackendSubcategory[] = []
+): OfferCardPreview {
+  const isBundle = offer.offer_type === 'BUNDLE';
+  const endsAtFormattedAr = formatOfferBusinessDate(offer.ends_at, 'ar-EG');
+  const endsAtFormattedEn = formatOfferBusinessDate(offer.ends_at, 'en-US');
+
+  if (isBundle) {
+    const bundleSummary = resolveActiveBundles([offer], products)[0] ?? null;
+    const rawCount =
+      bundleSummary?.items.length ??
+      ((offer.offer_products || offer.products || []).length + (offer.offer_arwals || []).length);
+    const previewImage =
+      bundleSummary?.items.find((it) => it.product.images?.[0])?.product.images?.[0] || null;
+    const bundlePriceNum = Number(offer.bundle_price || bundleSummary?.bundlePrice || 0);
+    const formattedBundlePrice = bundlePriceNum.toLocaleString('en-US');
+
+    const savingsPartAr =
+      bundleSummary && bundleSummary.savingsAmount > 0
+        ? ` (وفّر ${bundleSummary.savingsAmount.toLocaleString('en-US')} ج.م)`
+        : '';
+    const savingsPartEn =
+      bundleSummary && bundleSummary.savingsAmount > 0
+        ? ` (Save LE ${bundleSummary.savingsAmount.toLocaleString('en-US')})`
+        : '';
+
+    const countLabelAr =
+      rawCount === 1 ? 'قطعة واحدة' : rawCount === 2 ? 'قطعتين' : `${rawCount} قطع`;
+    const countLabelEn = rawCount === 1 ? '1 piece' : `${rawCount} pieces`;
+
+    return {
+      offer,
+      isBundle: true,
+      previewImage,
+      targetCount: rawCount,
+      discountLabelAr:
+        bundleSummary && bundleSummary.savingsPercentage > 0
+          ? `وفّر ${bundleSummary.savingsPercentage}% • ${formattedBundlePrice} ج.م`
+          : `باقة ${formattedBundlePrice} ج.م`,
+      discountLabelEn:
+        bundleSummary && bundleSummary.savingsPercentage > 0
+          ? `Save ${bundleSummary.savingsPercentage}% • LE ${formattedBundlePrice}`
+          : `Bundle LE ${formattedBundlePrice}`,
+      summaryAr:
+        rawCount > 0
+          ? `باقة متكاملة تضم ${countLabelAr} بسعر ثابت${savingsPartAr}`
+          : 'باقة منتجات مختارة بسعر خاص موحد',
+      summaryEn:
+        rawCount > 0
+          ? `Fixed-price bundle including ${countLabelEn}${savingsPartEn}`
+          : 'Curated fixed-price product bundle',
+      endsAtFormattedAr,
+      endsAtFormattedEn,
+      bundleSummary,
+    };
+  }
+
+  const matchedEntries = resolveOfferDetailProducts(offer, products);
+  const rawSubcats = offer.offer_subcategories || offer.subcategories || [];
+  const pct = Math.round(Number(offer.percentage || matchedEntries[0]?.effectivePercentage || 0));
+
+  let previewImage =
+    matchedEntries.find((e) => e.product.images?.[0])?.product.images?.[0] || null;
+  if (!previewImage && rawSubcats.length > 0) {
+    const matchedSubIds = new Set(rawSubcats.map((s) => String(s.subcategory_id)));
+    const subImg = (subcategories || []).find(
+      (s) => matchedSubIds.has(String(s.id)) && s.image
+    )?.image;
+    if (subImg) previewImage = subImg;
+  }
+
+  const isSubcatOffer =
+    offer.target_type === 'SUBCATEGORIES' || (offer.target_type !== 'PRODUCTS' && rawSubcats.length > 0);
+  const targetCount = matchedEntries.length > 0 ? matchedEntries.length : rawSubcats.length;
+  const subNamesAr = rawSubcats
+    .map((s) => s.name_ar || s.subcategory_name_ar)
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('، ');
+  const subNamesEn = rawSubcats
+    .map((s) => s.name_en || s.subcategory_name_en)
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(', ');
+
+  return {
+    offer,
+    isBundle: false,
+    previewImage,
+    targetCount,
+    discountLabelAr: pct > 0 ? `خصم ${pct}%` : 'عرض خاص',
+    discountLabelEn: pct > 0 ? `${pct}% OFF` : 'Special Offer',
+    summaryAr: isSubcatOffer
+      ? subNamesAr
+        ? `تخفيض على ${subNamesAr}${matchedEntries.length > 0 ? ` (${matchedEntries.length} منتج)` : ''}`
+        : `تخفيض على أقسام مختارة (${targetCount})`
+      : targetCount > 0
+      ? `يشمل ${targetCount} منتج مختار بخصم مباشر`
+      : 'عرض خصم نسبة مئوية معتمد',
+    summaryEn: isSubcatOffer
+      ? subNamesEn
+        ? `Discount on ${subNamesEn}${matchedEntries.length > 0 ? ` (${matchedEntries.length} items)` : ''}`
+        : `Selected subcategories markdown (${targetCount})`
+      : targetCount > 0
+      ? `Applies to ${targetCount} selected products`
+      : 'Verified percentage discount promotion',
+    endsAtFormattedAr,
+    endsAtFormattedEn,
+    bundleSummary: null,
+  };
 }

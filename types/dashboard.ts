@@ -51,3 +51,15 @@ export interface NewArrivalUpdateEntry {
   item_type: NewArrivalItemType;
   item_id: number;
 }
+
+export interface NewArrivalToggleRequest {
+  item_type: NewArrivalItemType;
+  item_id: number;
+  is_new_arrival?: boolean;
+}
+
+export interface NewArrivalToggleResponse extends NewArrivalsResponse {
+  item_type: NewArrivalItemType;
+  item_id: number;
+  is_new_arrival: boolean;
+}

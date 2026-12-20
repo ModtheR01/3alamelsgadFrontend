@@ -204,13 +204,13 @@ export default function Navbar() {
             className={`relative py-1.5 transition-colors duration-200 ${
               isTransparent
                 ? 'text-white/85 hover:text-white'
-                : activeView === 'offers'
+                : activeView === 'offers' || activeView === 'offer-detail'
                 ? 'text-[#94622D] font-bold'
                 : 'text-[#5C4A3E] hover:text-[#94622D]'
             }`}
           >
             <span>{t('العروض', 'Offers')}</span>
-            {activeView === 'offers' && (
+            {(activeView === 'offers' || activeView === 'offer-detail') && (
               <span className="absolute bottom-0 inset-x-0 h-[2px] rounded-full animate-in fade-in duration-200 bg-[#94622D]" />
             )}
           </button>
@@ -626,7 +626,7 @@ export default function Navbar() {
               <button
                 onClick={() => handleNavClick('offers')}
                 className={`w-full py-2.5 flex items-center justify-between text-start text-sm font-semibold transition-colors ${
-                  activeView === 'offers'
+                  activeView === 'offers' || activeView === 'offer-detail'
                     ? 'text-[#94622D]'
                     : 'text-[#241710] hover:text-[#94622D]'
                 }`}

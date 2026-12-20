@@ -32,6 +32,7 @@ import { uploadDirectToCloudinary } from '@/lib/api/cloudinary';
 import { subcategoryService } from '@/lib/api/services/categoryService';
 import { productService } from '@/lib/api/services/productService';
 import { BackendProduct, BackendSize, BackendColor, BackendArwal } from '@/types/product';
+import { BackendNewArrivalItem } from '@/types/dashboard';
 import { normalizeApiError } from '@/lib/api/errors';
 import ViewProductModal from './ViewProductModal';
 
@@ -45,6 +46,13 @@ interface ProductsSectionProps {
   onRestoreProduct?: (productId: string, isArawal?: boolean) => Promise<void> | void;
   isAdmin?: boolean;
   onToggleFeatured?: (productId: string) => void;
+  newArrivalEntries?: BackendNewArrivalItem[];
+  isNewArrivalsLoading?: boolean;
+  onToggleNewArrival?: (
+    itemType: 'product' | 'arwal',
+    itemId: number,
+    nextEnabled: boolean
+  ) => Promise<void>;
   onRequestDeleteConfirm: (
     title: string,
     message: string,
@@ -111,6 +119,9 @@ export default function ProductsSection({
   onRestoreProduct,
   isAdmin = false,
   onToggleFeatured,
+  newArrivalEntries = [],
+  isNewArrivalsLoading = false,
+  onToggleNewArrival,
   onRequestDeleteConfirm,
   editingProduct,
   setEditingProduct,
@@ -118,6 +129,47 @@ export default function ProductsSection({
   setIsModalOpen,
 }: ProductsSectionProps) {
   const [activeTab, setActiveTab] = useState<'active' | 'archived'>('active');
+  const [togglingNewArrivalKeys, setTogglingNewArrivalKeys] = useState<Record<string, boolean>>({});
+  const [newArrivalToggleError, setNewArrivalToggleError] = useState<string | null>(null);
+
+  const newArrivalKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const entry of newArrivalEntries) {
+      set.add(`${entry.item_type}:${entry.item_id}`);
+    }
+    return set;
+  }, [newArrivalEntries]);
+
+  const handleToggleProductNewArrival = useCallback(
+    async (product: Product) => {
+      if (!onToggleNewArrival) return;
+      const numericId = Number(product.id);
+      if (!Number.isInteger(numericId) || numericId <= 0) return;
+
+      const itemType: 'product' | 'arwal' = product.isArawal ? 'arwal' : 'product';
+      const entryKey = `${itemType}:${numericId}`;
+      if (togglingNewArrivalKeys[entryKey]) return; // Prevent duplicate concurrent requests
+
+      const currentlyEnabled = newArrivalKeySet.has(entryKey);
+      setNewArrivalToggleError(null);
+      setTogglingNewArrivalKeys((prev) => ({ ...prev, [entryKey]: true }));
+
+      try {
+        await onToggleNewArrival(itemType, numericId, !currentlyEnabled);
+      } catch (err: any) {
+        setNewArrivalToggleError(
+          normalizeApiError(err).message || 'تعذر تحديث حالة "وصل حديثاً" لهذا المنتج.'
+        );
+      } finally {
+        setTogglingNewArrivalKeys((prev) => {
+          const next = { ...prev };
+          delete next[entryKey];
+          return next;
+        });
+      }
+    },
+    [onToggleNewArrival, togglingNewArrivalKeys, newArrivalKeySet]
+  );
   const [archivedProducts, setArchivedProducts] = useState<BackendProduct[]>([]);
   const [isLoadingArchived, setIsLoadingArchived] = useState(false);
   const [archivedError, setArchivedError] = useState<string | null>(null);
@@ -987,6 +1039,24 @@ export default function ProductsSection({
         </div>
       </div>
 
+      {/* New Arrivals Toggle Feedback */}
+      {newArrivalToggleError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{newArrivalToggleError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNewArrivalToggleError(null)}
+            className="text-rose-700 hover:text-rose-900 px-1.5"
+            aria-label="إغلاق التنبيه"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Products Table */}
       <div className="bg-white rounded-2xl border border-[#EAE3D8] shadow-xs overflow-hidden">
         {sortedProducts.length === 0 ? (
@@ -1014,6 +1084,12 @@ export default function ProductsSection({
                   <th className="py-3 px-4 text-right">التصنيف</th>
                   <th className="py-3 px-4 text-right">النوع / المقاسات</th>
                   <th className="py-3 px-4 text-right">السعر</th>
+                  <th className="py-3 px-4 text-center whitespace-nowrap">
+                    <span>وصل حديثاً</span>
+                    <span className="block text-[9px] font-normal text-[#A09386]" dir="ltr">
+                      New Arrivals
+                    </span>
+                  </th>
                   <th className="py-3 px-4 text-left">الإجراءات</th>
                 </tr>
               </thead>
@@ -1117,6 +1193,57 @@ export default function ProductsSection({
                             )}
                           </div>
                         )}
+                      </td>
+
+                      {/* New Arrivals Individual Toggle */}
+                      <td className="py-3 px-4 text-center">
+                        {(() => {
+                          const numericId = Number(p.id);
+                          const itemType: 'product' | 'arwal' = p.isArawal ? 'arwal' : 'product';
+                          const entryKey = `${itemType}:${numericId}`;
+                          const isEnabled = Number.isInteger(numericId) && newArrivalKeySet.has(entryKey);
+                          const isToggling = Boolean(togglingNewArrivalKeys[entryKey]);
+                          const canToggle = Boolean(onToggleNewArrival) && Number.isInteger(numericId) && numericId > 0;
+
+                          return (
+                            <div className="inline-flex flex-col items-center gap-1">
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={isEnabled}
+                                aria-label={`تبديل حالة وصل حديثاً للمنتج ${p.name_ar || p.name}`}
+                                disabled={!canToggle || isToggling || isNewArrivalsLoading}
+                                onClick={() => handleToggleProductNewArrival(p)}
+                                dir="ltr"
+                                className={`relative inline-flex h-5 w-10 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed ${
+                                  isEnabled ? 'bg-amber-600' : 'bg-stone-300'
+                                }`}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform duration-200 ${
+                                    isEnabled ? 'translate-x-5' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                              <span
+                                className={`text-[10px] font-bold flex items-center gap-1 ${
+                                  isEnabled ? 'text-amber-800' : 'text-[#8C7A6B]'
+                                }`}
+                              >
+                                {isToggling ? (
+                                  <>
+                                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                    <span>جاري الحفظ...</span>
+                                  </>
+                                ) : isEnabled ? (
+                                  'معروض'
+                                ) : (
+                                  'غير معروض'
+                                )}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Actions */}

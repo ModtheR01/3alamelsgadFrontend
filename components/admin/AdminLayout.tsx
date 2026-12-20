@@ -32,7 +32,6 @@ import { normalizeApiError } from '@/lib/api/errors';
 export type DashboardSection =
   | 'overview'
   | 'products'
-  | 'new-arrivals'
   | 'colors'
   | 'sizes'
   | 'categories'
@@ -99,11 +98,6 @@ export default function AdminLayout({
           id: 'products',
           label: 'المنتجات والأروال',
           icon: Package,
-        },
-        {
-          id: 'new-arrivals',
-          label: 'وصل حديثاً',
-          icon: Sparkles,
         },
         {
           id: 'colors',
@@ -199,8 +193,6 @@ export default function AdminLayout({
         return 'نظرة عامة وإحصائيات';
       case 'products':
         return 'إدارة المنتجات وتحديد مقاسات الأروال';
-      case 'new-arrivals':
-        return 'إدارة وترتيب قسم وصل حديثاً';
       case 'colors':
         return 'إدارة الألوان المعتمدة للمنتجات';
       case 'sizes':

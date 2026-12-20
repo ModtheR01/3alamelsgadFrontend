@@ -202,15 +202,14 @@ describe('Storefront Pricing and Discount Display Architecture Regression', () =
     assert.ok(content.includes('product.originalPrice && product.originalPrice > product.price'), 'Must prioritize real product originalPrice');
   });
 
-  it('Codebase Audit: SpecialOffersSection prevents calculating discount twice', () => {
-    const file = path.join(rootDir, 'components', 'SpecialOffersSection.tsx');
+  it('Codebase Audit: lib/offerUtils.ts prevents calculating discount twice on pre-discounted products', () => {
+    const file = path.join(rootDir, 'lib', 'offerUtils.ts');
     const content = fs.readFileSync(file, 'utf8');
 
-    // Must check direct product originalPrice > price BEFORE offer recalculation
-    const directIdx = content.indexOf('product.originalPrice &&');
-    const pctOfferIdx = content.indexOf('matchingOffer && matchingOffer.percentage');
-    assert.ok(directIdx !== -1 && pctOfferIdx !== -1, 'Both branches must exist');
-    assert.ok(directIdx < pctOfferIdx, 'Direct product originalPrice must take precedence over recalculation');
+    const directIdx = content.indexOf('if (directOriginalPrice && directOriginalPrice > basePrice)');
+    const recalcIdx = content.indexOf('// 3. Fall back to active backend offers');
+    assert.ok(directIdx !== -1 && recalcIdx !== -1, 'Both direct and active offer branches must exist');
+    assert.ok(directIdx < recalcIdx, 'Direct product originalPrice must take precedence over recalculation');
   });
 
   it('Codebase Audit: types/product.ts defines original_price and discount_percentage on BackendProduct', () => {

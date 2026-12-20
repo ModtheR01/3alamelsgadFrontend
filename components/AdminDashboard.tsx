@@ -15,7 +15,6 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import AdminLayout, { DashboardSection } from './admin/AdminLayout';
 import OverviewSection from './admin/OverviewSection';
 import ProductsSection from './admin/ProductsSection';
-import NewArrivalsSection from './admin/NewArrivalsSection';
 import ColorsSection from './admin/ColorsSection';
 import SizesSection from './admin/SizesSection';
 import CategoriesSection from './admin/CategoriesSection';
@@ -35,9 +34,7 @@ export default function AdminDashboard() {
     subcategories,
     newArrivalEntries,
     isNewArrivalsLoading,
-    newArrivalsError,
-    reloadNewArrivals,
-    saveNewArrivals,
+    toggleNewArrival,
     settings,
     saveProduct,
     deleteProduct,
@@ -352,25 +349,14 @@ export default function AdminDashboard() {
             onRestoreProduct={restoreProduct}
             isAdmin={isAdmin}
             onToggleFeatured={toggleProductFeatured}
+            newArrivalEntries={newArrivalEntries}
+            isNewArrivalsLoading={isNewArrivalsLoading}
+            onToggleNewArrival={toggleNewArrival}
             onRequestDeleteConfirm={requestDeleteConfirm}
             editingProduct={editingProduct}
             setEditingProduct={setEditingProduct}
             isModalOpen={isProductModalOpen}
             setIsModalOpen={setIsProductModalOpen}
-          />
-        )}
-
-        {/* SECTION: NEW ARRIVALS */}
-        {activeSection === 'new-arrivals' && (
-          <NewArrivalsSection
-            products={products}
-            categories={categories}
-            subcategories={subcategories}
-            newArrivalEntries={newArrivalEntries}
-            isLoading={isNewArrivalsLoading}
-            error={newArrivalsError}
-            onReload={reloadNewArrivals}
-            onSave={saveNewArrivals}
           />
         )}
 

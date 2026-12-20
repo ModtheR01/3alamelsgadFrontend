@@ -184,6 +184,19 @@ export default function ProductDetailView() {
   const [isAddingToCart, setIsAddingToCart] = useState(false);
   const [cartError, setCartError] = useState<string | null>(null);
 
+  const selectedWidthItem = useMemo(() => {
+    if (!product?.widthsWithPrices || product.widthsWithPrices.length === 0) return undefined;
+    return product.widthsWithPrices.find((wp) => wp.width === arawalWidth);
+  }, [product?.widthsWithPrices, arawalWidth]);
+
+  // Active fixed-price bundles containing this product (computed unconditionally before early returns)
+  const relatedBundles = useMemo(() => {
+    if (!product?.id) return [];
+    return resolveActiveBundles(offers || [], products || []).filter((b) =>
+      b.items.some((it) => String(it.product.id) === String(product.id))
+    );
+  }, [offers, products, product?.id]);
+
   // Loading skeleton while fetching product
   if ((isCatalogLoading || isRemoteLoading) && !product) {
     return (
@@ -237,11 +250,6 @@ export default function ProductDetailView() {
   // Price calculations:
   // For ARAWAL: Total price = Unit-length price for selected width × selected length
   // For Standard carpet: Base price + size delta
-  const selectedWidthItem = useMemo(() => {
-    if (!product?.widthsWithPrices || product.widthsWithPrices.length === 0) return undefined;
-    return product.widthsWithPrices.find((wp) => wp.width === arawalWidth);
-  }, [product?.widthsWithPrices, arawalWidth]);
-
   const unitPricePerMeter =
     selectedWidthItem?.price_per_length ||
     product.arawalUnitPricePerMeter ||
@@ -275,27 +283,29 @@ export default function ProductDetailView() {
                 : 0)
             : 0));
 
-  // Size-aware active percentage promotion lookup
-  const activeOfferMatch = !isArawalProduct
-    ? resolveActiveOfferForProduct(product, offers, selectedSize?.id)
-    : null;
-
-  // Active fixed-price bundles containing this product
-  const relatedBundles = useMemo(
-    () =>
-      resolveActiveBundles(offers || [], products || []).filter((b) =>
-        b.items.some((it) => String(it.product.id) === String(product.id))
-      ),
-    [offers, products, product.id]
+  // Size/product/arwal-aware active percentage promotion lookup
+  const activeOfferMatch = resolveActiveOfferForProduct(
+    product,
+    offers,
+    isArawalProduct ? null : selectedSize?.id
   );
 
   // Fallback to active offer if not already discounted
-  if (!isArawalProduct && (!calculatedOriginal || calculatedDiscountPct === 0)) {
+  if (!calculatedOriginal || calculatedDiscountPct === 0) {
     if (activeOfferMatch && activeOfferMatch.discountPercentage > 0 && calculatedUnit > 0) {
       calculatedDiscountPct = activeOfferMatch.discountPercentage;
       calculatedOriginal = calculatedUnit;
       calculatedUnit = Math.max(0, Math.round(calculatedUnit * (1 - calculatedDiscountPct / 100)));
     }
+  }
+
+  const effectiveUnitPricePerMeter =
+    isArawalProduct && discountPctForMeter(calculatedDiscountPct) > 0 && unitPricePerMeter > 0
+      ? Math.max(0, Math.round(unitPricePerMeter * (1 - calculatedDiscountPct / 100)))
+      : unitPricePerMeter;
+
+  function discountPctForMeter(pct: number): number {
+    return pct > 0 && pct < 100 ? pct : 0;
   }
 
   const effectiveUnitPrice = calculatedUnit;
@@ -313,8 +323,8 @@ export default function ProductDetailView() {
         isArawal: true,
         width: arawalWidth,
         lengthMeters: arawalLengthMeters,
-        unitPricePerMeter,
-        totalPrice: arawalCalculatedTotal,
+        unitPricePerMeter: effectiveUnitPricePerMeter,
+        totalPrice: effectiveUnitPrice,
       }
     : undefined;
 
@@ -560,24 +570,59 @@ ${localizedColorName ? `اللون: ${localizedColorName}\n` : ''}${selectedSize
               {/* Price Presentation */}
               <div className="pt-2">
                 {isArawalProduct ? (
-                  <div className="space-y-1">
-                    <div className="flex items-baseline gap-2">
+                  <div className="space-y-2">
+                    <div className="flex items-baseline gap-2.5 flex-wrap">
                       <span className="text-3xl font-extrabold text-[#251811]">
                         {effectiveUnitPrice.toLocaleString()}
                       </span>
                       <span className="text-base font-semibold text-[#665448]">
                         {t('جنيه مصري', 'EGP')}
                       </span>
+                      {effectiveOriginalPrice && effectiveOriginalPrice > effectiveUnitPrice && (
+                        <span className="text-base text-[#A09386] line-through font-normal">
+                          {effectiveOriginalPrice.toLocaleString()} {t('ج.م', 'EGP')}
+                        </span>
+                      )}
+                      {discountPct > 0 && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#94622D] text-white text-xs font-bold shadow-xs flex items-center gap-1 select-none">
+                          <span>-{discountPct}%</span>
+                          <span className="text-[10px] font-normal">{t('خصم', 'OFF')}</span>
+                        </span>
+                      )}
                       <span className="text-xs text-[#8A796B] font-normal">
                         ({arawalLengthMeters} {t('متر طول', 'meters length')})
                       </span>
                     </div>
-                    <p className="text-xs text-[#8A796B]">
-                      {t('سعر المتر الطولي:', 'Price per linear meter:')}{' '}
+                    <p className="text-xs text-[#8A796B] flex flex-wrap items-center gap-1.5">
+                      <span>{t('سعر المتر الطولي:', 'Price per linear meter:')}</span>
                       <span className="font-bold text-[#A27B5C]">
-                        {unitPricePerMeter.toLocaleString()} {t('ج.م', 'EGP')}
+                        {effectiveUnitPricePerMeter.toLocaleString()} {t('ج.م', 'EGP')}
                       </span>
+                      {discountPct > 0 && effectiveUnitPricePerMeter < unitPricePerMeter && (
+                        <span className="line-through text-[#A09386]">
+                          {unitPricePerMeter.toLocaleString()} {t('ج.م', 'EGP')}
+                        </span>
+                      )}
                     </p>
+                    {savingsPerUnit > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#94622D]/10 text-[#94622D] text-xs font-bold border border-[#94622D]/20">
+                          <Sparkles className="w-3.5 h-3.5 text-[#94622D]" />
+                          <span>
+                            {t(
+                              `وفّر ${(savingsPerUnit * quantity).toLocaleString()} ج.م عند الطلب الآن`,
+                              `Save ${(savingsPerUnit * quantity).toLocaleString()} EGP when ordering now`
+                            )}
+                          </span>
+                        </span>
+                        {activeOfferMatch?.offer && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF5EB] border border-[#E8DEC0] text-[11px] font-semibold text-[#5C4A3E]">
+                            <Tag className="w-3 h-3 text-[#94622D]" />
+                            <span>{getName(activeOfferMatch.offer)}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -722,6 +767,10 @@ ${localizedColorName ? `اللون: ${localizedColorName}\n` : ''}${selectedSize
                     <div className="flex flex-wrap gap-2">
                       {availableWidths.map((w) => {
                         const widthItemPrice = product?.widthsWithPrices?.find((wp) => wp.width === w)?.price_per_length;
+                        const discountedWidthPrice =
+                          widthItemPrice && discountPct > 0
+                            ? Math.max(0, Math.round(widthItemPrice * (1 - discountPct / 100)))
+                            : widthItemPrice;
                         return (
                           <button
                             key={w}
@@ -734,13 +783,18 @@ ${localizedColorName ? `اللون: ${localizedColorName}\n` : ''}${selectedSize
                             }`}
                           >
                             <div>{w} {t('سم', 'cm')}</div>
-                            {widthItemPrice ? (
+                            {discountedWidthPrice ? (
                               <div
-                                className={`text-[10px] font-normal mt-0.5 ${
+                                className={`text-[10px] font-normal mt-0.5 flex items-center justify-center gap-1 ${
                                   arawalWidth === w ? 'text-[#D2C1AF]' : 'text-[#8A796B]'
                                 }`}
                               >
-                                {widthItemPrice.toLocaleString()} {t('ج.م/م', 'EGP/m')}
+                                <span>{discountedWidthPrice.toLocaleString()} {t('ج.م/م', 'EGP/m')}</span>
+                                {discountPct > 0 && widthItemPrice && discountedWidthPrice < widthItemPrice && (
+                                  <span className="line-through opacity-75">
+                                    {widthItemPrice.toLocaleString()}
+                                  </span>
+                                )}
                               </div>
                             ) : null}
                           </button>
@@ -835,8 +889,15 @@ ${localizedColorName ? `اللون: ${localizedColorName}\n` : ''}${selectedSize
                   </div>
                   <div className="flex items-center justify-between text-[#5C4A3E]">
                     <span>{t('سعر المتر:', 'Price per meter:')}</span>
-                    <span className="font-semibold">
-                      {unitPricePerMeter.toLocaleString()} {t('ج.م', 'EGP')}
+                    <span className="font-semibold flex items-center gap-1.5">
+                      {discountPct > 0 && effectiveUnitPricePerMeter < unitPricePerMeter && (
+                        <span className="line-through text-[#A09386] font-normal">
+                          {unitPricePerMeter.toLocaleString()} {t('ج.م', 'EGP')}
+                        </span>
+                      )}
+                      <span>
+                        {effectiveUnitPricePerMeter.toLocaleString()} {t('ج.م', 'EGP')}
+                      </span>
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-[#5C4A3E]">
@@ -847,8 +908,15 @@ ${localizedColorName ? `اللون: ${localizedColorName}\n` : ''}${selectedSize
                   </div>
                   <div className="flex items-center justify-between font-extrabold text-[#251811] text-sm pt-1 border-t border-[#F2ECE3]">
                     <span>{t('الإجمالي:', 'Subtotal:')}</span>
-                    <span className="text-[#A27B5C]">
-                      {arawalCalculatedTotal.toLocaleString()} {t('ج.م', 'EGP')}
+                    <span className="text-[#A27B5C] flex items-center gap-1.5">
+                      {effectiveOriginalPrice && effectiveOriginalPrice > effectiveUnitPrice && (
+                        <span className="line-through text-xs text-[#A09386] font-normal">
+                          {effectiveOriginalPrice.toLocaleString()} {t('ج.م', 'EGP')}
+                        </span>
+                      )}
+                      <span>
+                        {effectiveUnitPrice.toLocaleString()} {t('ج.م', 'EGP')}
+                      </span>
                     </span>
                   </div>
                 </div>
