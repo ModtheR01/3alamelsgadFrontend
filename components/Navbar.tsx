@@ -197,6 +197,24 @@ export default function Navbar() {
             )}
           </button>
 
+          {/* Offers */}
+          <button
+            id="nav-link-offers"
+            onClick={() => handleNavClick('offers')}
+            className={`relative py-1.5 transition-colors duration-200 ${
+              isTransparent
+                ? 'text-white/85 hover:text-white'
+                : activeView === 'offers'
+                ? 'text-[#94622D] font-bold'
+                : 'text-[#5C4A3E] hover:text-[#94622D]'
+            }`}
+          >
+            <span>{t('العروض', 'Offers')}</span>
+            {activeView === 'offers' && (
+              <span className="absolute bottom-0 inset-x-0 h-[2px] rounded-full animate-in fade-in duration-200 bg-[#94622D]" />
+            )}
+          </button>
+
           {/* Dynamic Categories (First 4 from Backend) */}
           {displayCategories.map((cat) => {
             const isCatActive = activeView === 'shop' && selectedCategoryId === String(cat.id);
@@ -601,6 +619,19 @@ export default function Navbar() {
                 }`}
               >
                 <span>{t('كل السجاد والتشكيلات', 'All Carpets & Collections')}</span>
+                <ArrowIcon className="w-4 h-4 text-[#9C8A7C]" />
+              </button>
+
+              {/* Offers */}
+              <button
+                onClick={() => handleNavClick('offers')}
+                className={`w-full py-2.5 flex items-center justify-between text-start text-sm font-semibold transition-colors ${
+                  activeView === 'offers'
+                    ? 'text-[#94622D]'
+                    : 'text-[#241710] hover:text-[#94622D]'
+                }`}
+              >
+                <span>{t('العروض والباقات', 'Offers & Bundles')}</span>
                 <ArrowIcon className="w-4 h-4 text-[#9C8A7C]" />
               </button>
 

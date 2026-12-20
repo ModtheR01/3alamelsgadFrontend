@@ -15,7 +15,6 @@ import {
   Clock,
   Calendar,
   Tag,
-  Sparkles,
   Info,
   CheckCircle2,
   AlertCircle,
@@ -360,28 +359,7 @@ export default function ViewProductModal({
                         <span>مؤرشف / غير معروض</span>
                       </span>
                     )}
-
-                    {product.isFeatured && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-                        <Sparkles className="w-3 h-3" />
-                        <span>مميز (Featured)</span>
-                      </span>
-                    )}
                   </div>
-                </div>
-
-                {/* Stock Status */}
-                <div className="p-3 bg-[#FAF8F5] rounded-xl border border-[#EAE3D8]">
-                  <span className="text-[11px] text-[#8C7A6B] block mb-1">حالة المخزون:</span>
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                      product.inStock !== false
-                        ? 'bg-blue-100 text-blue-800'
-                        : 'bg-rose-100 text-rose-800'
-                    }`}
-                  >
-                    {product.inStock !== false ? 'متوفر للطلب' : 'غير متوفر حالياً'}
-                  </span>
                 </div>
 
                 {/* Creation Date */}

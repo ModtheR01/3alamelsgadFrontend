@@ -68,6 +68,8 @@ export interface BackendOffer {
   starts_at: string | null;
   ends_at: string | null;
   is_active: boolean;
+  status?: 'ACTIVE' | 'SCHEDULED' | 'EXPIRED' | 'DISABLED';
+  is_currently_active?: boolean;
   created_at?: string;
   updated_at?: string;
 }

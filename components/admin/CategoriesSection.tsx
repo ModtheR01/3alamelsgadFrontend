@@ -286,23 +286,6 @@ export default function CategoriesSection({
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
 
-                  <div className="absolute top-3 start-3 flex items-center gap-1.5">
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                        cat.isVisible !== false
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-stone-600 text-white'
-                      }`}
-                    >
-                      {cat.isVisible !== false ? 'ظاهر بالمتجر' : 'مخفي'}
-                    </span>
-                    {cat.isFeatured && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-white">
-                        مميز
-                      </span>
-                    )}
-                  </div>
-
                   <div className="absolute bottom-3 start-3 end-3 text-white">
                     <h3 className="font-bold text-sm leading-tight drop-shadow-sm">{cat.name_ar || cat.name || cat.name_en}</h3>
                     {cat.name_en && cat.name_en !== (cat.name_ar || cat.name) && (

@@ -11,7 +11,11 @@ import { BRAND_CONFIG, ArawalWidth, ArawalSelection } from '@/lib/brandConfig';
 import { Product, ProductFinish, ProductColor, ProductSize } from '@/types';
 import { BackendColor } from '@/types/product';
 import Image from '@/components/SafeImage';
-import { resolveActiveOfferForProduct } from '@/lib/offerUtils';
+import {
+  formatOfferBusinessDate,
+  resolveActiveBundles,
+  resolveActiveOfferForProduct,
+} from '@/lib/offerUtils';
 import {
   ArrowLeft,
   ArrowRight,
@@ -32,6 +36,8 @@ import {
   ChevronRight,
   ChevronLeft,
   RefreshCw,
+  Tag,
+  ShoppingBag,
 } from 'lucide-react';
 
 export default function ProductDetailView() {
@@ -40,6 +46,7 @@ export default function ProductDetailView() {
     getProductById,
     navigateTo,
     addToCart,
+    products,
     categories,
     subcategories,
     offers,
@@ -268,9 +275,22 @@ export default function ProductDetailView() {
                 : 0)
             : 0));
 
+  // Size-aware active percentage promotion lookup
+  const activeOfferMatch = !isArawalProduct
+    ? resolveActiveOfferForProduct(product, offers, selectedSize?.id)
+    : null;
+
+  // Active fixed-price bundles containing this product
+  const relatedBundles = useMemo(
+    () =>
+      resolveActiveBundles(offers || [], products || []).filter((b) =>
+        b.items.some((it) => String(it.product.id) === String(product.id))
+      ),
+    [offers, products, product.id]
+  );
+
   // Fallback to active offer if not already discounted
   if (!isArawalProduct && (!calculatedOriginal || calculatedDiscountPct === 0)) {
-    const activeOfferMatch = resolveActiveOfferForProduct(product, offers);
     if (activeOfferMatch && activeOfferMatch.discountPercentage > 0 && calculatedUnit > 0) {
       calculatedDiscountPct = activeOfferMatch.discountPercentage;
       calculatedOriginal = calculatedUnit;
@@ -583,7 +603,7 @@ ${localizedColorName ? `اللون: ${localizedColorName}\n` : ''}${selectedSize
 
                     {/* Customer Savings Highlight */}
                     {savingsPerUnit > 0 && (
-                      <div className="flex items-center gap-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
                         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#94622D]/10 text-[#94622D] text-xs font-bold border border-[#94622D]/20">
                           <Sparkles className="w-3.5 h-3.5 text-[#94622D]" />
                           <span>
@@ -598,6 +618,71 @@ ${localizedColorName ? `اللون: ${localizedColorName}\n` : ''}${selectedSize
                                 )}
                           </span>
                         </span>
+                        {activeOfferMatch?.offer && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF5EB] border border-[#E8DEC0] text-[11px] font-semibold text-[#5C4A3E]">
+                            <Tag className="w-3 h-3 text-[#94622D]" />
+                            <span>{getName(activeOfferMatch.offer)}</span>
+                            {activeOfferMatch.offer.ends_at && (
+                              <span className="text-[#8A796B]">
+                                ({t('حتى', 'until')} {formatOfferBusinessDate(activeOfferMatch.offer.ends_at, isRtl ? 'ar-EG' : 'en-US')})
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Bundle Eligibility Highlight */}
+                    {relatedBundles.length > 0 && (
+                      <div className="mt-2 p-3 rounded-2xl bg-[#FAF5EB] border border-[#E8DEC0] space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#241710]">
+                            <Layers className="w-3.5 h-3.5 text-[#94622D]" />
+                            <span>{t('متوفر ضمن باقة بسعر ثابت', 'Available in a Fixed-Price Bundle')}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => navigateTo('offers')}
+                            className="text-[11px] font-bold text-[#94622D] hover:underline cursor-pointer"
+                          >
+                            {t('عرض العروض', 'View Offers')}
+                          </button>
+                        </div>
+                        {relatedBundles.slice(0, 1).map((bundle) => (
+                          <div key={`detail-bundle-${bundle.offer.id}`} className="flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0">
+                              <p className="font-bold text-[#241710] truncate">{getName(bundle.offer)}</p>
+                              <p className="text-[11px] text-[#6F5D4F]">
+                                {bundle.bundlePrice.toLocaleString()} {t('ج.م للباقة كاملة', 'EGP full bundle')}
+                                {bundle.savingsAmount > 0 && (
+                                  <span className="text-[#3A704D] font-bold ms-1.5">
+                                    ({t(`وفّر ${bundle.savingsAmount.toLocaleString()} ج.م`, `Save ${bundle.savingsAmount.toLocaleString()} EGP`)})
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                addToCart({
+                                  productId: String(bundle.offer.id),
+                                  cartItemType: 'bundle',
+                                  isBundle: true,
+                                  bundleOfferId: bundle.offer.id,
+                                  productName: getName(bundle.offer),
+                                  productImage: bundle.items[0]?.product.images?.[0] || '',
+                                  unitPrice: bundle.bundlePrice,
+                                  selectedFinish: 'MATTE',
+                                  quantity: 1,
+                                })
+                              }
+                              className="px-3 py-1.5 rounded-xl bg-[#241710] hover:bg-[#3D291D] text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <ShoppingBag className="w-3 h-3 text-[#EED8BE]" />
+                              <span>{t('أضف الباقة', 'Add Bundle')}</span>
+                            </button>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -792,7 +877,7 @@ ${localizedColorName ? `اللون: ${localizedColorName}\n` : ''}${selectedSize
                         <div className="font-bold">{s.name}</div>
                         {s.price !== undefined && (() => {
                           const sizeOfferMatch = (!s.originalPrice || s.originalPrice <= s.price)
-                            ? resolveActiveOfferForProduct(product, offers)
+                            ? resolveActiveOfferForProduct(product, offers, s.id)
                             : null;
                           const effectiveSizePrice = sizeOfferMatch && sizeOfferMatch.discountPercentage > 0
                             ? Math.max(0, Math.round(s.price * (1 - sizeOfferMatch.discountPercentage / 100)))

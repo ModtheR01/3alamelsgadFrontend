@@ -40,7 +40,11 @@ import {
 } from '@/types/cart';
 import { eventService } from '@/lib/api/services/eventService';
 import { dashboardService } from '@/lib/api/services/dashboardService';
-import { DashboardSettingsPatch } from '@/types/dashboard';
+import {
+  BackendNewArrivalItem,
+  DashboardSettingsPatch,
+  NewArrivalUpdateEntry,
+} from '@/types/dashboard';
 import { collaborationService } from '@/lib/api/services/collaborationService';
 import { BackendEvent } from '@/types/event';
 import { BackendCollaboration } from '@/types/collaboration';
@@ -123,7 +127,9 @@ export function mapBackendProduct(product: BackendProduct, subcategories: Backen
     : [];
   const subcategoryIds = rawSubcategoryIds.map((id) => String(id));
   const primarySubcategory = subcategoryList.find((subcategory) => subcategory.id === rawSubcategoryIds[0]);
-  const categoryId = primarySubcategory?.category_id
+  const categoryId = product?.subcategory?.category_id
+    ? String(product.subcategory.category_id)
+    : primarySubcategory?.category_id
     ? String(primarySubcategory.category_id)
     : (product as any)?.category_id
     ? String((product as any).category_id)
@@ -277,7 +283,9 @@ export function mapBackendArwal(arwal: BackendArwal, subcategories: BackendSubca
   const rawSubcategoryId = arwal.subcategory?.id;
   const subcategoryIds = rawSubcategoryId ? [String(rawSubcategoryId)] : [];
   const primarySubcategory = subcategoryList.find((subcategory) => subcategory.id === rawSubcategoryId);
-  const categoryId = primarySubcategory?.category_id
+  const categoryId = arwal.subcategory?.category_id
+    ? String(arwal.subcategory.category_id)
+    : primarySubcategory?.category_id
     ? String(primarySubcategory.category_id)
     : (arwal as any)?.category_id
     ? String((arwal as any).category_id)
@@ -571,6 +579,7 @@ function mapBackendCartItem(item: BackendCartItem, products: Product[] = []): Ca
 export type AppView =
   | 'home'
   | 'shop'
+  | 'offers'
   | 'product'
   | 'custom-design'
   | 'b2b'
@@ -626,6 +635,12 @@ interface StoreContextType {
   isOffersLoading: boolean;
   offersError: string | null;
   reloadOffers: () => Promise<void>;
+  newArrivals: Product[];
+  newArrivalEntries: BackendNewArrivalItem[];
+  isNewArrivalsLoading: boolean;
+  newArrivalsError: string | null;
+  reloadNewArrivals: () => Promise<void>;
+  saveNewArrivals: (entries: NewArrivalUpdateEntry[]) => Promise<void>;
   isEventsLoading: boolean;
   isProjectsLoading: boolean;
   cart: CartItem[];
@@ -736,6 +751,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [offers, setOffers] = useState<BackendOffer[]>([]);
   const [isOffersLoading, setIsOffersLoading] = useState<boolean>(true);
   const [offersError, setOffersError] = useState<string | null>(null);
+  const [newArrivalEntries, setNewArrivalEntries] = useState<BackendNewArrivalItem[]>([]);
+  const [isNewArrivalsLoading, setIsNewArrivalsLoading] = useState<boolean>(true);
+  const [newArrivalsError, setNewArrivalsError] = useState<string | null>(null);
 
   const reloadOffers = useCallback(async () => {
     setIsOffersLoading(true);
@@ -749,6 +767,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setIsOffersLoading(false);
     }
+  }, []);
+
+  const reloadNewArrivals = useCallback(async () => {
+    setIsNewArrivalsLoading(true);
+    setNewArrivalsError(null);
+    try {
+      const res = await dashboardService.getNewArrivals();
+      setNewArrivalEntries(Array.isArray(res?.items) ? res.items : []);
+    } catch (err) {
+      setNewArrivalEntries([]);
+      setNewArrivalsError(normalizeApiError(err).message || 'تعذر تحميل قائمة وصل حديثاً من الخادم.');
+    } finally {
+      setIsNewArrivalsLoading(false);
+    }
+  }, []);
+
+  const saveNewArrivals = useCallback(async (entries: NewArrivalUpdateEntry[]) => {
+    const res = await dashboardService.updateNewArrivals(entries);
+    setNewArrivalEntries(Array.isArray(res?.items) ? res.items : []);
+    setNewArrivalsError(null);
   }, []);
 
   const [isEventsLoading, setIsEventsLoading] = useState(true);
@@ -841,6 +879,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
     }).finally(() => {
       if (active) setIsOffersLoading(false);
+    });
+
+    dashboardService.getNewArrivals().then((res) => {
+      if (active) setNewArrivalEntries(Array.isArray(res?.items) ? res.items : []);
+    }).catch((err) => {
+      if (active) {
+        setNewArrivalEntries([]);
+        setNewArrivalsError(normalizeApiError(err).message || 'تعذر تحميل قائمة وصل حديثاً من الخادم.');
+      }
+    }).finally(() => {
+      if (active) setIsNewArrivalsLoading(false);
     });
 
     eventService.getEvents().then((items) => {
@@ -947,6 +996,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             url.searchParams.delete('product');
             url.searchParams.delete('category');
             url.searchParams.delete('subcategory');
+            url.searchParams.delete('offers');
+            url.searchParams.delete('view');
           } else if (targetView === 'shop') {
             url.searchParams.set('route', 'shop');
             url.searchParams.delete('product');
@@ -972,6 +1023,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           } else {
             url.searchParams.set('route', targetView);
             url.searchParams.delete('product');
+            url.searchParams.delete('category');
+            url.searchParams.delete('subcategory');
+            url.searchParams.delete('offers');
+            url.searchParams.delete('view');
           }
           window.history.pushState(null, '', url.pathname + (url.search ? url.search : ''));
         }
@@ -1326,8 +1381,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // Admin CRUD for Products
   const saveProduct = useCallback(async (productToSave: Product) => {
+    const parsedCategoryId = Number(productToSave.categoryId);
+    const validCategoryId = Number.isInteger(parsedCategoryId) && parsedCategoryId > 0 ? parsedCategoryId : undefined;
+
     if (productToSave.isArawal) {
-      const subcategoryId = Number(productToSave.subcategoryIds?.[0]) || (subcategories[0]?.id ?? 1);
+      const subcategoryId = Number(productToSave.subcategoryIds?.[0]);
+      if (!Number.isInteger(subcategoryId) || subcategoryId <= 0) {
+        throw new Error('يرجى اختيار قسم فرعي صحيح للمنتج.');
+      }
       const colorIds = productToSave.colors
         .map((color) => Number(color.id))
         .filter((id) => Number.isInteger(id));
@@ -1363,6 +1424,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const descEn = (productToSave.description_en || productToSave.description || descAr).trim();
 
       const payload: ArwalCreateRequest = {
+        ...(validCategoryId ? { category_id: validCategoryId } : {}),
         subcategory_id: subcategoryId,
         name_ar: nameAr,
         name_en: nameEn,
@@ -1490,6 +1552,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       material: productToSave.material.trim(),
       finish: productToSave.finishes,
       faq: (productToSave.faq || []).filter((item) => item.question.trim() || item.answer.trim()),
+      ...(validCategoryId ? { category_id: validCategoryId } : {}),
       subcategory_ids: subcategoryIds,
       sizes: sizesPayload,
       size_ids: sizeIds,
@@ -1593,13 +1656,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const mappedArwals = arwalList.map((a) => mapBackendArwal(a, subcatList));
       setProducts([...mappedProducts, ...mappedArwals]);
       setCatalogError(null);
-      await reloadOffers().catch(() => {});
+      await Promise.all([
+        reloadOffers().catch(() => {}),
+        reloadNewArrivals().catch(() => {}),
+      ]);
     } catch (err) {
       setCatalogError(normalizeApiError(err).message || 'تعذر تحديث بيانات المتجر.');
     } finally {
       setIsCatalogLoading(false);
     }
-  }, [reloadOffers]);
+  }, [reloadOffers, reloadNewArrivals]);
 
   const deleteProduct = useCallback(async (productId: string) => {
     const numericId = Number(productId);
@@ -1619,6 +1685,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       throw err;
     }
     setProducts((prev) => prev.filter((p) => p.id !== productId));
+    setNewArrivalEntries((prev) =>
+      prev.filter(
+        (entry) =>
+          !(String(entry.item_id) === String(productId) && (entry.item_type === 'arwal') === Boolean(product?.isArawal))
+      )
+    );
   }, [products]);
 
   const hardDeleteProduct = useCallback(async (productId: string, isArawal?: boolean) => {
@@ -1640,6 +1712,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       throw err;
     }
     setProducts((prev) => prev.filter((p) => p.id !== productId));
+    setNewArrivalEntries((prev) =>
+      prev.filter(
+        (entry) =>
+          !(String(entry.item_id) === String(productId) && (entry.item_type === 'arwal') === Boolean(product?.isArawal))
+      )
+    );
   }, [products]);
 
   const restoreProduct = useCallback(async (productId: string, isArawal?: boolean) => {
@@ -2069,6 +2147,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [products]
   );
 
+  const newArrivals = useMemo(() => {
+    return newArrivalEntries
+      .map((entry) => {
+        if (entry.item_type === 'arwal' && entry.arwal) {
+          return mapBackendArwal(entry.arwal, subcategories);
+        }
+        if (entry.item_type === 'product' && entry.product) {
+          return mapBackendProduct(entry.product, subcategories);
+        }
+        const fallback = products.find(
+          (p) =>
+            String(p.id) === String(entry.item_id) &&
+            Boolean(p.isArawal) === (entry.item_type === 'arwal')
+        );
+        return fallback || null;
+      })
+      .filter((item): item is Product => Boolean(item && item.isPublished !== false));
+  }, [newArrivalEntries, products, subcategories]);
+
   const getCategoryById = useCallback(
     (id: string) => categories.find((c) => c.id === id),
     [categories]
@@ -2106,6 +2203,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         isOffersLoading,
         offersError,
         reloadOffers,
+        newArrivals,
+        newArrivalEntries,
+        isNewArrivalsLoading,
+        newArrivalsError,
+        reloadNewArrivals,
+        saveNewArrivals,
         isEventsLoading,
         isProjectsLoading,
         cart,

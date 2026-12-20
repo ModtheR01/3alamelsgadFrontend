@@ -68,6 +68,7 @@ export const productService = {
       description_ar: (data.description_ar || data.description || '').trim(),
       description_en: (data.description_en || data.description || '').trim(),
       price: data.price,
+      ...(data.category_id !== undefined ? { category_id: data.category_id } : {}),
       subcategory_ids: data.subcategory_ids,
       sizes: data.sizes,
       size_ids: data.size_ids || [],
@@ -95,6 +96,7 @@ export const productService = {
       payload.description_en = (data.description_en ?? data.description ?? '').trim();
     }
     if (data.price !== undefined) payload.price = data.price;
+    if (data.category_id !== undefined) payload.category_id = data.category_id;
     if (data.subcategory_ids !== undefined) payload.subcategory_ids = data.subcategory_ids;
     if (data.sizes !== undefined) payload.sizes = data.sizes;
     if (data.size_ids !== undefined) payload.size_ids = data.size_ids;

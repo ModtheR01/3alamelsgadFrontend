@@ -23,6 +23,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import Image from '@/components/SafeImage';
+import { isOfferActive } from '@/lib/offerUtils';
 import { DashboardSection } from './AdminLayout';
 
 interface OverviewSectionProps {
@@ -94,14 +95,8 @@ export default function OverviewSection({
     (o) => o.status === 'CANCELLED' || (o.status as string) === 'cancelled'
   ).length;
 
-  // Real Active Offers Count: is_active is true and current date falls within starts_at / ends_at
-  const now = new Date();
-  const activeOffersCount = offers.filter((o) => {
-    if (!o.is_active) return false;
-    if (o.starts_at && new Date(o.starts_at) > now) return false;
-    if (o.ends_at && new Date(o.ends_at) < now) return false;
-    return true;
-  }).length;
+  // Real Active Offers Count using shared Cairo timezone scheduling helper
+  const activeOffersCount = offers.filter((o) => isOfferActive(o)).length;
 
   // Reliable Paid Revenue: Calculated ONLY from orders with confirmed payment records (payment.status === 'PAID')
   const paidOrders = orders.filter((o) => o.payment?.status === 'PAID');
@@ -534,11 +529,9 @@ export default function OverviewSection({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {categories.map((cat, idx) => {
+          {categories.map((cat) => {
             const childSubs = subcategories.filter(
-              (s) =>
-                String(s.category_id) === String(cat.id) ||
-                (idx + 1 === s.category_id)
+              (s) => String(s.category_id) === String(cat.id)
             );
 
             return (

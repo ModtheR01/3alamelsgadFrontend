@@ -157,7 +157,7 @@ export const subcategoryService = {
    * (matches subcategory name or parent category name)
    * GET /subcategories/
    */
-  async getSubcategories(params: SearchParams = {}): Promise<BackendSubcategory[]> {
+  async getSubcategories(params: SearchParams & { category?: number | string } = {}): Promise<BackendSubcategory[]> {
     const response = await apiClient.get<PaginatedResponse<BackendSubcategory>>('/subcategories/', {
       params: { page_size: 100, ...params },
     });

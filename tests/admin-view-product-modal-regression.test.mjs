@@ -28,7 +28,9 @@ test('ViewProductModal — All sections and data fields verification', () => {
   assert.ok(content.includes('القسم الرئيسي'), 'Must display main category');
   assert.ok(content.includes('القسم الفرعي'), 'Must display subcategory');
   assert.ok(content.includes('حالة العرض والظهور'), 'Must display published/archived status');
-  assert.ok(content.includes('حالة المخزون'), 'Must display stock availability');
+  assert.ok(!content.includes('حالة المخزون'), 'Must NOT display fake stock availability');
+  assert.ok(!content.includes('متوفر للطلب'), 'Must NOT display fake "متوفر للطلب" indicator');
+  assert.ok(!content.includes('مميز (Featured)'), 'Must NOT display fake featured badge');
   assert.ok(content.includes('تاريخ الإضافة'), 'Must display creation date');
   assert.ok(content.includes('آخر تعديل'), 'Must display last update date');
 

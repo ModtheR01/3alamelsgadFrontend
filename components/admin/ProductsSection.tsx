@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import Image from '@/components/SafeImage';
 import { uploadDirectToCloudinary } from '@/lib/api/cloudinary';
+import { subcategoryService } from '@/lib/api/services/categoryService';
 import { productService } from '@/lib/api/services/productService';
 import { BackendProduct, BackendSize, BackendColor, BackendArwal } from '@/types/product';
 import { normalizeApiError } from '@/lib/api/errors';
@@ -43,7 +44,7 @@ interface ProductsSectionProps {
   onHardDeleteProduct?: (productId: string, isArawal?: boolean) => Promise<void> | void;
   onRestoreProduct?: (productId: string, isArawal?: boolean) => Promise<void> | void;
   isAdmin?: boolean;
-  onToggleFeatured: (productId: string) => void;
+  onToggleFeatured?: (productId: string) => void;
   onRequestDeleteConfirm: (
     title: string,
     message: string,
@@ -270,7 +271,7 @@ export default function ProductsSection({
   }, [sortedProducts, currentPage, itemsPerPage]);
 
   const handleOpenAdd = () => {
-    const firstCat = categories[0]?.id || 'cat-turkish';
+    const firstCat = categories[0]?.id ? String(categories[0].id) : '';
     const initialColors: ProductColor[] = [];
 
     const sortedAvailableSizes = sortSizesByDimensions(availableSizes);
@@ -329,6 +330,16 @@ export default function ProductsSection({
 
   const handleOpenEdit = (product: Product) => {
     const isArwal = Boolean(product.isArawal);
+    const matchedSub = subcategories.find(
+      (s) => String(s.id) === String(product.subcategoryIds?.[0])
+    );
+    const resolvedCategoryId = product.categoryId
+      ? String(product.categoryId)
+      : matchedSub?.category_id
+      ? String(matchedSub.category_id)
+      : categories[0]?.id
+      ? String(categories[0].id)
+      : '';
     const initialWidths = isArwal ? (product.availableWidths || [60, 80, 100, 120]) : product.availableWidths;
     const initialWidthsWithPrices = isArwal
       ? (product.widthsWithPrices && product.widthsWithPrices.length > 0
@@ -341,6 +352,7 @@ export default function ProductsSection({
 
     setEditingProduct({
       ...product,
+      categoryId: resolvedCategoryId,
       isArawal: isArwal,
       name_ar: product.name_ar || product.name || '',
       name_en: product.name_en || '',
@@ -758,15 +770,61 @@ export default function ProductsSection({
     }
   };
 
-  // Subcategories belonging to currently selected category in modal
+  const [modalSubcategoriesByCategory, setModalSubcategoriesByCategory] = useState<
+    Record<string, BackendSubcategory[]>
+  >({});
+  const [settledModalCategoryIds, setSettledModalCategoryIds] = useState<Record<string, boolean>>({});
+
+  const activeModalCategoryId = editingProduct?.categoryId ? String(editingProduct.categoryId) : '';
+  const activeModalCategoryNumeric = Number(activeModalCategoryId);
+  const hasValidModalCategory =
+    Boolean(isModalOpen) &&
+    Number.isInteger(activeModalCategoryNumeric) &&
+    activeModalCategoryNumeric > 0;
+  const isLoadingModalSubcategories =
+    hasValidModalCategory &&
+    !settledModalCategoryIds[activeModalCategoryId] &&
+    modalSubcategoriesByCategory[activeModalCategoryId] === undefined;
+
+  useEffect(() => {
+    if (!hasValidModalCategory) return;
+    const catId = activeModalCategoryId;
+    const numericCatId = activeModalCategoryNumeric;
+
+    let cancelled = false;
+    subcategoryService
+      .getSubcategories({ category: numericCatId })
+      .then((list) => {
+        if (cancelled) return;
+        setModalSubcategoriesByCategory((prev) => ({
+          ...prev,
+          [catId]: Array.isArray(list) ? list : [],
+        }));
+      })
+      .catch(() => {
+        // Keep strict parent-scoped prop subcategories fallback if offline
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSettledModalCategoryIds((prev) => ({
+            ...prev,
+            [catId]: true,
+          }));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasValidModalCategory, activeModalCategoryId, activeModalCategoryNumeric]);
+
+  // Subcategories belonging ONLY to currently selected parent category in modal
   const modalAvailableSubcategories = useMemo(() => {
-    if (!editingProduct) return [];
-    return subcategories.filter(
-      (sub) =>
-        String(sub.category_id) === String(editingProduct.categoryId) ||
-        categories.findIndex((c) => String(c.id) === String(editingProduct.categoryId)) + 1 === Number(sub.category_id)
-    );
-  }, [editingProduct, subcategories, categories]);
+    if (!editingProduct?.categoryId) return [];
+    const catId = String(editingProduct.categoryId);
+    const sourceList = modalSubcategoriesByCategory[catId] ?? subcategories;
+    return sourceList.filter((sub) => String(sub.category_id) === catId);
+  }, [editingProduct?.categoryId, modalSubcategoriesByCategory, subcategories]);
 
   return (
     <div className="space-y-6">
@@ -888,11 +946,7 @@ export default function ProductsSection({
               >
                 <option value="ALL">جميع التصنيفات الفرعية</option>
                 {subcategories
-                  .filter(
-                    (s) =>
-                      String(s.category_id) === String(selectedCategory) ||
-                      categories.findIndex((c) => String(c.id) === String(selectedCategory)) + 1 === Number(s.category_id)
-                  )
+                  .filter((s) => String(s.category_id) === String(selectedCategory))
                   .map((sub) => (
                     <option key={sub.id} value={sub.id}>
                       {sub.name}
@@ -960,7 +1014,6 @@ export default function ProductsSection({
                   <th className="py-3 px-4 text-right">التصنيف</th>
                   <th className="py-3 px-4 text-right">النوع / المقاسات</th>
                   <th className="py-3 px-4 text-right">السعر</th>
-                  <th className="py-3 px-4 text-right">المخزون والتمييز</th>
                   <th className="py-3 px-4 text-left">الإجراءات</th>
                 </tr>
               </thead>
@@ -1064,34 +1117,6 @@ export default function ProductsSection({
                             )}
                           </div>
                         )}
-                      </td>
-
-                      {/* Stock & Featured */}
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              p.inStock
-                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                : 'bg-rose-50 text-rose-800 border border-rose-200'
-                            }`}
-                          >
-                            {p.inStock ? 'متوفر بالمخزن' : 'نفد المخزون'}
-                          </span>
-
-                          <button
-                            type="button"
-                            onClick={() => onToggleFeatured(p.id)}
-                            className={`p-1 rounded-lg transition-colors ${
-                              p.isFeatured
-                                ? 'text-amber-500 bg-amber-50'
-                                : 'text-stone-300 hover:text-amber-400'
-                            }`}
-                            title={p.isFeatured ? 'إلغاء التمييز' : 'تمييز المنتج بالصفحة الرئيسية'}
-                          >
-                            <Star className="w-4 h-4 fill-current" />
-                          </button>
-                        </div>
                       </td>
 
                       {/* Actions */}
@@ -1495,14 +1520,23 @@ export default function ProductsSection({
                           required
                           value={editingProduct.categoryId}
                           onChange={(e) => {
+                            const nextCatId = e.target.value;
+                            const validSubIds = (editingProduct.subcategoryIds || []).filter((subId) =>
+                              subcategories.some(
+                                (s) =>
+                                  String(s.id) === String(subId) &&
+                                  String(s.category_id) === String(nextCatId)
+                              )
+                            );
                             setEditingProduct({
                               ...editingProduct,
-                              categoryId: e.target.value,
-                              subcategoryIds: [],
+                              categoryId: nextCatId,
+                              subcategoryIds: validSubIds,
                             });
                           }}
                           className="w-full px-2.5 py-2 text-xs rounded-xl border border-[#EAE3D8] bg-white text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
                         >
+                          <option value="">-- اختر التصنيف الرئيسي --</option>
                           {categories.map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.name}
@@ -1513,10 +1547,16 @@ export default function ProductsSection({
 
                       <div className="space-y-1">
                         <label className="block text-xs font-bold text-[#241710]">
-                          التصنيف الفرعي
+                          التصنيف الفرعي <span className="text-rose-600">*</span>
                         </label>
                         <select
+                          required
                           value={editingProduct.subcategoryIds?.[0] || ''}
+                          disabled={
+                            !editingProduct.categoryId ||
+                            isLoadingModalSubcategories ||
+                            modalAvailableSubcategories.length === 0
+                          }
                           onChange={(e) => {
                             const val = e.target.value;
                             setEditingProduct({
@@ -1524,15 +1564,30 @@ export default function ProductsSection({
                               subcategoryIds: val ? [val] : [],
                             });
                           }}
-                          className="w-full px-2.5 py-2 text-xs rounded-xl border border-[#EAE3D8] bg-white text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
+                          className="w-full px-2.5 py-2 text-xs rounded-xl border border-[#EAE3D8] bg-white text-[#241710] font-bold focus:outline-none focus:border-[#241710] disabled:bg-[#FAF8F5] disabled:text-[#8C7A6B]"
                         >
-                          <option value="">-- اختياري: اختر الفرعي --</option>
+                          <option value="">
+                            {!editingProduct.categoryId
+                              ? '-- اختر التصنيف الرئيسي أولاً --'
+                              : isLoadingModalSubcategories
+                              ? 'جاري تحميل التصنيفات الفرعية...'
+                              : modalAvailableSubcategories.length === 0
+                              ? '-- لا توجد أقسام فرعية تابعة لهذا التصنيف --'
+                              : '-- اختر التصنيف الفرعي --'}
+                          </option>
                           {modalAvailableSubcategories.map((sub) => (
                             <option key={sub.id} value={sub.id}>
-                              {sub.name}
+                              {sub.name_ar || sub.name}
                             </option>
                           ))}
                         </select>
+                        {!isLoadingModalSubcategories &&
+                          editingProduct.categoryId &&
+                          modalAvailableSubcategories.length === 0 && (
+                            <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                              لا توجد أقسام فرعية مسجلة تحت هذا التصنيف الرئيسي. يرجى إضافة تصنيف فرعي له أولاً.
+                            </p>
+                          )}
                       </div>
                     </div>
 

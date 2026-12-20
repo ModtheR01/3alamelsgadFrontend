@@ -16,6 +16,7 @@ import {
 } from '@/components/HomeSections';
 import HomeCategoriesSection from '@/components/HomeCategoriesSection';
 import SpecialOffersSection from '@/components/SpecialOffersSection';
+import OffersView from '@/components/OffersView';
 import ShopCatalog from '@/components/ShopCatalog';
 import ProductDetailView from '@/components/ProductDetailView';
 import CustomDesignView from '@/components/CustomDesignView';
@@ -114,6 +115,8 @@ function AlamelsgadApp() {
         )}
 
         {activeView === 'shop' && <ShopCatalog />}
+
+        {activeView === 'offers' && <OffersView />}
 
         {activeView === 'product' && <ProductDetailView />}
 

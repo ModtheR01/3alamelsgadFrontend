@@ -32,6 +32,16 @@ import {
   Info,
 } from 'lucide-react';
 import Image from '@/components/SafeImage';
+import {
+  OfferScheduleStatus,
+  businessEndOfDayIso,
+  businessStartOfDayIso,
+  formatOfferDate,
+  getOfferScheduleStatus,
+  getTodayBusinessDateInput,
+  isValidDateOnlyString,
+  toBusinessDateInput,
+} from '@/lib/offerUtils';
 
 interface OffersSectionProps {
   offers: BackendOffer[];
@@ -99,7 +109,14 @@ export default function OffersSection({
 
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
+  const [originalDates, setOriginalDates] = useState<{
+    startsAtRaw: string | null;
+    endsAtRaw: string | null;
+    startsAtDate: string;
+    endsAtDate: string;
+  } | null>(null);
   const [isActive, setIsActive] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | OfferScheduleStatus>('ALL');
 
   // Search & Filter in modal
   const [searchQuery, setSearchQuery] = useState('');
@@ -162,8 +179,9 @@ export default function OffersSection({
     setSelectedSubcategories({});
     setSearchQuery('');
     setFilterCategory('all');
-    setStartsAt(new Date().toISOString().slice(0, 10));
+    setStartsAt(getTodayBusinessDateInput());
     setEndsAt('');
+    setOriginalDates(null);
     setIsActive(true);
     setFormError(null);
     setIsModalOpen(true);
@@ -262,8 +280,16 @@ export default function OffersSection({
 
     setSearchQuery('');
     setFilterCategory('all');
-    setStartsAt(offer.starts_at ? offer.starts_at.slice(0, 10) : '');
-    setEndsAt(offer.ends_at ? offer.ends_at.slice(0, 10) : '');
+    const startDateStr = toBusinessDateInput(offer.starts_at);
+    const endDateStr = toBusinessDateInput(offer.ends_at);
+    setStartsAt(startDateStr);
+    setEndsAt(endDateStr);
+    setOriginalDates({
+      startsAtRaw: offer.starts_at,
+      endsAtRaw: offer.ends_at,
+      startsAtDate: startDateStr,
+      endsAtDate: endDateStr,
+    });
     setIsActive(offer.is_active);
     setFormError(null);
     setIsModalOpen(true);
@@ -504,6 +530,35 @@ export default function OffersSection({
       return;
     }
 
+    if (startsAt && !isValidDateOnlyString(startsAt)) {
+      setFormError('تاريخ بدء العرض غير صالح.');
+      return;
+    }
+
+    if (endsAt && !isValidDateOnlyString(endsAt)) {
+      setFormError('تاريخ انتهاء العرض غير صالح.');
+      return;
+    }
+
+    if (startsAt && endsAt && endsAt < startsAt) {
+      setFormError('تاريخ انتهاء العرض لا يمكن أن يكون قبل تاريخ البدء.');
+      return;
+    }
+
+    const resolvedStartsAt =
+      editingOfferId && originalDates && startsAt === originalDates.startsAtDate
+        ? originalDates.startsAtRaw
+        : startsAt
+        ? businessStartOfDayIso(startsAt)
+        : null;
+
+    const resolvedEndsAt =
+      editingOfferId && originalDates && endsAt === originalDates.endsAtDate
+        ? originalDates.endsAtRaw
+        : endsAt
+        ? businessEndOfDayIso(endsAt)
+        : null;
+
     const trimmedTitle = offerName.trim();
     const productTargetList = Object.values(selectedProductTargets);
     const subcategoryTargetList = Object.values(selectedSubcategories);
@@ -516,8 +571,8 @@ export default function OffersSection({
       target_type: offerType === 'PERCENTAGE' ? (targetType === 'SUBCATEGORIES' ? 'SUBCATEGORIES' : 'PRODUCTS') : 'PRODUCTS',
       percentage: offerType === 'PERCENTAGE' ? Number(percentageValue) : null,
       bundle_price: offerType === 'BUNDLE' ? Number(bundlePriceValue) : null,
-      starts_at: startsAt ? new Date(startsAt).toISOString() : null,
-      ends_at: endsAt ? new Date(endsAt).toISOString() : null,
+      starts_at: resolvedStartsAt,
+      ends_at: resolvedEndsAt,
       is_active: isActive,
     };
 
@@ -563,6 +618,82 @@ export default function OffersSection({
   const selectedCategoriesCount = Object.keys(selectedCategories).length;
   const selectedSubcategoriesCount = Object.keys(selectedSubcategories).length;
 
+  const statusCounts = useMemo(() => {
+    const counts: Record<OfferScheduleStatus, number> = {
+      ACTIVE: 0,
+      SCHEDULED: 0,
+      EXPIRED: 0,
+      DISABLED: 0,
+    };
+    (offers || []).forEach((offer) => {
+      const st = getOfferScheduleStatus(offer);
+      counts[st] += 1;
+    });
+    return counts;
+  }, [offers]);
+
+  const filteredOffers = useMemo(() => {
+    if (statusFilter === 'ALL') return offers || [];
+    return (offers || []).filter((offer) => getOfferScheduleStatus(offer) === statusFilter);
+  }, [offers, statusFilter]);
+
+  const previewScheduleStatus: OfferScheduleStatus = useMemo(() => {
+    if (!isActive) return 'DISABLED';
+    const draftStartsAt =
+      editingOfferId && originalDates && startsAt === originalDates.startsAtDate
+        ? originalDates.startsAtRaw
+        : startsAt
+        ? businessStartOfDayIso(startsAt)
+        : null;
+    const draftEndsAt =
+      editingOfferId && originalDates && endsAt === originalDates.endsAtDate
+        ? originalDates.endsAtRaw
+        : endsAt
+        ? businessEndOfDayIso(endsAt)
+        : null;
+    return getOfferScheduleStatus({
+      id: editingOfferId || 0,
+      name: offerName,
+      offer_type: offerType,
+      percentage: null,
+      bundle_price: null,
+      products: [],
+      starts_at: draftStartsAt,
+      ends_at: draftEndsAt,
+      is_active: isActive,
+    });
+  }, [isActive, startsAt, endsAt, editingOfferId, originalDates, offerName, offerType]);
+
+  const getStatusBadgeMeta = (scheduleStatus: OfferScheduleStatus) => {
+    switch (scheduleStatus) {
+      case 'ACTIVE':
+        return {
+          label: 'نشط الآن',
+          badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+          barClass: 'bg-emerald-600',
+        };
+      case 'SCHEDULED':
+        return {
+          label: 'مجدول (قادم)',
+          badgeClass: 'bg-sky-50 text-sky-700 border border-sky-200',
+          barClass: 'bg-sky-500',
+        };
+      case 'EXPIRED':
+        return {
+          label: 'منتهي الصلاحية',
+          badgeClass: 'bg-rose-50 text-rose-700 border border-rose-200',
+          barClass: 'bg-rose-400',
+        };
+      case 'DISABLED':
+      default:
+        return {
+          label: 'معطّل',
+          badgeClass: 'bg-gray-100 text-gray-600 border border-gray-200',
+          barClass: 'bg-gray-300',
+        };
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -578,12 +709,40 @@ export default function OffersSection({
         </div>
         <button
           onClick={handleOpenAdd}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#241710] hover:bg-[#3D291D] text-[#FAF5EB] text-xs font-bold transition-all shadow-sm shrink-0"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#241710] hover:bg-[#3D291D] text-[#FAF5EB] text-xs font-bold transition-all shadow-sm shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>إنشاء عرض ترويجي جديد</span>
         </button>
       </div>
+
+      {/* Status Filter Pills */}
+      {!isLoading && offers.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { id: 'ALL', label: `الكل (${offers.length})` },
+              { id: 'ACTIVE', label: `نشط (${statusCounts.ACTIVE})` },
+              { id: 'SCHEDULED', label: `مجدول (${statusCounts.SCHEDULED})` },
+              { id: 'EXPIRED', label: `منتهي (${statusCounts.EXPIRED})` },
+              { id: 'DISABLED', label: `معطّل (${statusCounts.DISABLED})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id)}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                statusFilter === tab.id
+                  ? 'bg-[#241710] text-[#FAF5EB] shadow-xs'
+                  : 'bg-white border border-[#EAE3D8] text-[#736B63] hover:text-[#241710] hover:bg-[#FAF8F5]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Offers Cards Grid */}
       {isLoading ? (
@@ -607,9 +766,20 @@ export default function OffersSection({
             <span>إنشاء عرض ترويجي</span>
           </button>
         </div>
+      ) : filteredOffers.length === 0 ? (
+        <div className="p-10 rounded-2xl border border-dashed border-[#D2C5B3] bg-[#FAF8F5] text-center space-y-2">
+          <p className="text-sm font-bold text-[#241710]">لا توجد عروض مطابقة لهذا التصنيف</p>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('ALL')}
+            className="text-xs font-bold text-amber-700 hover:underline"
+          >
+            عرض جميع العروض
+          </button>
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {offers.map((offer) => {
+          {filteredOffers.map((offer) => {
             const isBundle = offer.offer_type === 'BUNDLE';
             const offerProds = offer.products || (offer as any).offer_products || [];
             const offerCats = offer.offer_categories || (offer as any).categories || [];
@@ -617,6 +787,8 @@ export default function OffersSection({
 
             const isCatTarget = offer.target_type === 'CATEGORIES' || offerCats.length > 0;
             const isSubcatTarget = offer.target_type === 'SUBCATEGORIES' || offerSubcats.length > 0;
+            const scheduleStatus = getOfferScheduleStatus(offer);
+            const statusMeta = getStatusBadgeMeta(scheduleStatus);
 
             return (
               <div
@@ -626,7 +798,11 @@ export default function OffersSection({
                 {/* Status indicator bar */}
                 <div
                   className={`absolute top-0 inset-x-0 h-1.5 ${
-                    offer.is_active ? (isBundle ? 'bg-purple-600' : 'bg-amber-600') : 'bg-gray-300'
+                    scheduleStatus === 'ACTIVE'
+                      ? isBundle
+                        ? 'bg-purple-600'
+                        : 'bg-amber-600'
+                      : statusMeta.barClass
                   }`}
                 />
 
@@ -653,13 +829,9 @@ export default function OffersSection({
                     </span>
 
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                        offer.is_active
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-gray-100 text-gray-600 border border-gray-200'
-                      }`}
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${statusMeta.badgeClass}`}
                     >
-                      {offer.is_active ? 'نشط الآن' : 'معطل'}
+                      {statusMeta.label}
                     </span>
                   </div>
 
@@ -736,12 +908,12 @@ export default function OffersSection({
                   {/* Dates */}
                   {(offer.starts_at || offer.ends_at) && (
                     <div className="flex items-center gap-1.5 text-[10px] text-[#8C7A6B] pt-2 border-t border-[#EAE3D8]">
-                      <Calendar className="w-3 h-3" />
+                      <Calendar className="w-3 h-3 shrink-0" />
                       <span>
-                        {offer.starts_at ? new Date(offer.starts_at).toLocaleDateString('ar-EG') : 'الآن'}{' '}
+                        {offer.starts_at ? formatOfferDate(offer.starts_at, 'ar-EG') : 'الآن'}{' '}
                         —{' '}
                         {offer.ends_at
-                          ? new Date(offer.ends_at).toLocaleDateString('ar-EG')
+                          ? formatOfferDate(offer.ends_at, 'ar-EG')
                           : 'مستمر'}
                       </span>
                     </div>
@@ -814,8 +986,8 @@ export default function OffersSection({
               )}
 
               {/* Offer Basic Info */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-1">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+                <div className="space-y-1.5 flex flex-col justify-between">
                   <label className="block text-xs font-bold text-[#241710]">
                     اسم العرض الترويجي <span className="text-rose-600">*</span>
                   </label>
@@ -824,27 +996,63 @@ export default function OffersSection({
                     value={offerName}
                     onChange={(e) => setOfferName(e.target.value)}
                     placeholder="مثال: تخفيضات الربيع - قسم الكلاسيك 30%"
-                    className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
+                    className="w-full text-xs px-3.5 py-3 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710] min-h-[44px]"
                     required
                   />
                 </div>
 
-                <div className="flex items-center justify-between p-3 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] self-end">
-                  <div>
-                    <div className="text-xs font-black text-[#241710]">حالة العرض</div>
-                    <div className="text-[10px] text-[#736B63]">
-                      {isActive ? 'العرض نشط ومطبق على المتجر' : 'العرض متوقف مؤقتاً'}
+                <div className="space-y-1.5 flex flex-col justify-between">
+                  <span id="offer-status-toggle-label" className="block text-xs font-bold text-[#241710]">
+                    حالة العرض (التفعيل اليدوي)
+                  </span>
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] min-h-[44px]">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black ${
+                            isActive
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                              : 'bg-stone-200 text-stone-700 border border-stone-300'
+                          }`}
+                        >
+                          {isActive ? 'مفعّل (ON)' : 'معطّل (OFF)'}
+                        </span>
+                        {isActive && previewScheduleStatus === 'SCHEDULED' && (
+                          <span className="text-[10px] font-bold text-sky-700">مجدول</span>
+                        )}
+                        {isActive && previewScheduleStatus === 'EXPIRED' && (
+                          <span className="text-[10px] font-bold text-rose-700">منتهي التاريخ</span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-[#736B63] mt-0.5 truncate">
+                        {!isActive
+                          ? 'العرض متوقف يدوياً ولن يظهر للعملاء'
+                          : previewScheduleStatus === 'SCHEDULED'
+                          ? 'سيتم تطبيقه تلقائياً عند حلول تاريخ البدء'
+                          : previewScheduleStatus === 'EXPIRED'
+                          ? 'تاريخ الانتهاء منقضي حالياً'
+                          : 'العرض مفعّل ومطبق خلال فترة الصلاحية'}
+                      </p>
                     </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isActive}
+                      aria-labelledby="offer-status-toggle-label"
+                      onClick={() => setIsActive((prev) => !prev)}
+                      dir="ltr"
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 ${
+                        isActive ? 'bg-amber-600' : 'bg-stone-300'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition-transform duration-200 ${
+                          isActive ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
                   </div>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={isActive}
-                      onChange={(e) => setIsActive(e.target.checked)}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-amber-600"></div>
-                  </label>
                 </div>
               </div>
 
@@ -1467,24 +1675,28 @@ export default function OffersSection({
 
               {/* DATES */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                <div className="space-y-1">
-                  <label className="block text-xs font-bold text-[#241710]">تاريخ بدء العرض</label>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-[#241710]">
+                    تاريخ بدء العرض (بتوقيت القاهرة)
+                  </label>
                   <input
                     type="date"
                     value={startsAt}
+                    max={endsAt || undefined}
                     onChange={(e) => setStartsAt(e.target.value)}
-                    className="w-full text-xs px-3.5 py-2 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
+                    className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710] min-h-[42px]"
                   />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label className="block text-xs font-bold text-[#241710]">
-                    تاريخ انتهاء العرض (اختياري)
+                    تاريخ انتهاء العرض (اختياري — ساري حتى نهاية اليوم)
                   </label>
                   <input
                     type="date"
                     value={endsAt}
+                    min={startsAt || undefined}
                     onChange={(e) => setEndsAt(e.target.value)}
-                    className="w-full text-xs px-3.5 py-2 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710]"
+                    className="w-full text-xs px-3.5 py-2.5 rounded-xl border border-[#EAE3D8] bg-[#FAF8F5] text-[#241710] font-bold focus:outline-none focus:border-[#241710] min-h-[42px]"
                   />
                 </div>
               </div>
@@ -1525,13 +1737,19 @@ export default function OffersSection({
                     </div>
                   </div>
                   <div className="p-2.5 rounded-xl bg-white border border-[#EAE3D8]">
-                    <div className="text-[10px] text-[#8C7A6B]">الحالة</div>
+                    <div className="text-[10px] text-[#8C7A6B]">الحالة الفعلية</div>
                     <div
                       className={`font-black mt-0.5 ${
-                        isActive ? 'text-emerald-700' : 'text-gray-500'
+                        previewScheduleStatus === 'ACTIVE'
+                          ? 'text-emerald-700'
+                          : previewScheduleStatus === 'SCHEDULED'
+                          ? 'text-sky-700'
+                          : previewScheduleStatus === 'EXPIRED'
+                          ? 'text-rose-700'
+                          : 'text-gray-500'
                       }`}
                     >
-                      {isActive ? 'نشط ومفعل' : 'معطل'}
+                      {getStatusBadgeMeta(previewScheduleStatus).label}
                     </div>
                   </div>
                 </div>

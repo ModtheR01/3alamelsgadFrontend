@@ -1,21 +1,28 @@
 'use client';
 
-import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useRef, useCallback } from 'react';
 import { useToccoStore } from '@/lib/store';
 import { useLanguage } from '@/lib/context/LanguageContext';
 import { Product } from '@/types';
-import { BackendOffer } from '@/types/offer';
-import { offerService } from '@/lib/api/services/offerService';
-import Image from '@/components/SafeImage';
 import { ProductCardImage } from '@/components/ProductCardImage';
-import { calculateProductPricing } from '@/lib/offerUtils';
+import { calculateProductPricing, resolveActiveOfferForProduct } from '@/lib/offerUtils';
 
 export default function NewArrivalSection() {
-  const { products, categories, subcategories, navigateTo, addToCart, isCatalogLoading } = useToccoStore();
+  const {
+    newArrivals,
+    isNewArrivalsLoading,
+    newArrivalsError,
+    reloadNewArrivals,
+    offers,
+    categories,
+    subcategories,
+    navigateTo,
+    addToCart,
+    isCatalogLoading,
+  } = useToccoStore();
   const { t, isRtl, getName } = useLanguage();
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const [offers, setOffers] = useState<BackendOffer[]>([]);
 
   // Mouse click-and-drag tracking refs (Desktop)
   const isMouseDown = useRef(false);
@@ -23,35 +30,6 @@ export default function NewArrivalSection() {
   const startX = useRef(0);
   const scrollStartLeft = useRef(0);
   const dragDistance = useRef(0);
-
-  // Fetch active offers to dynamically assign discounts to products if available
-  useEffect(() => {
-    let active = true;
-    offerService
-      .getOffers()
-      .then((data) => {
-        if (!active) return;
-        setOffers(Array.isArray(data) ? data.filter((o) => o.is_active) : []);
-      })
-      .catch(() => {
-        if (active) setOffers([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Filter and sort products:
-  // 1. Only active products (isPublished !== false, deleted_at == null)
-  // 2. Sorted newest first based on createdAt (newest arrival)
-  const newArrivals = useMemo(() => {
-    const active = products.filter((p) => p.isPublished !== false && !(p as any).deleted_at);
-    return [...active].sort((a, b) => {
-      const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-      const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-      return dateB - dateA;
-    });
-  }, [products]);
 
   // Helper to resolve category or subcategory name for card header (e.g. HARIR)
   const getCategoryLabel = useCallback(
@@ -168,15 +146,25 @@ export default function NewArrivalSection() {
       return;
     }
 
+    const firstSize = product.sizes?.[0];
+    const firstSizePrice = firstSize?.price ?? finalPrice;
+    const sizeOffer = firstSize
+      ? resolveActiveOfferForProduct(product, offers, firstSize.id)
+      : null;
+    const resolvedUnitPrice =
+      firstSize && !firstSize.originalPrice && sizeOffer?.discountPercentage && firstSizePrice > 0
+        ? Math.round(firstSizePrice * (1 - sizeOffer.discountPercentage / 100) * 100) / 100
+        : firstSizePrice;
+
     addToCart({
       productId: product.id,
       cartItemType: 'product',
       productName: getName(product),
       productImage: product.images[0] || '',
-      unitPrice: product.sizes?.[0]?.price ?? finalPrice,
+      unitPrice: resolvedUnitPrice,
       selectedFinish: product.finishes?.[0] || 'MATTE',
       selectedColor: product.colors?.[0],
-      selectedSize: product.sizes?.[0],
+      selectedSize: firstSize,
       quantity: 1,
     });
   };
@@ -196,7 +184,9 @@ export default function NewArrivalSection() {
     return prefixFrom ? `From LE ${formattedNum} EGP` : `LE ${formattedNum} EGP`;
   };
 
-  if (newArrivals.length === 0 && !isCatalogLoading) {
+  const isSectionLoading = isNewArrivalsLoading || (isCatalogLoading && newArrivals.length === 0);
+
+  if (newArrivals.length === 0 && !isSectionLoading && !newArrivalsError) {
     return null;
   }
 
@@ -227,7 +217,18 @@ export default function NewArrivalSection() {
             overscrollBehaviorX: 'contain',
           }}
         >
-          {isCatalogLoading && newArrivals.length === 0
+          {newArrivalsError && newArrivals.length === 0 ? (
+            <div className="w-full py-10 px-6 rounded-2xl bg-[#FAF8F5] border border-[#EAE3D8] text-center space-y-3">
+              <p className="text-sm text-[#736B63]">{newArrivalsError}</p>
+              <button
+                type="button"
+                onClick={reloadNewArrivals}
+                className="px-4 py-2 rounded-lg bg-[#241710] text-white text-xs font-bold hover:bg-[#3D291D] transition-colors"
+              >
+                {t('إعادة المحاولة', 'Try Again')}
+              </button>
+            </div>
+          ) : isSectionLoading && newArrivals.length === 0
             ? // Loading skeleton cards
               Array.from({ length: 6 }).map((_, idx) => (
                 <div

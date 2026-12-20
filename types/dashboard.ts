@@ -30,3 +30,24 @@ export interface DashboardSettingsPatch {
   whatsapp?: string;
   address?: string;
 }
+
+export type NewArrivalItemType = 'product' | 'arwal';
+
+export interface BackendNewArrivalItem {
+  id: number;
+  item_type: NewArrivalItemType;
+  item_id: number;
+  display_order: number;
+  product: any | null;
+  arwal: any | null;
+}
+
+export interface NewArrivalsResponse {
+  count: number;
+  items: BackendNewArrivalItem[];
+}
+
+export interface NewArrivalUpdateEntry {
+  item_type: NewArrivalItemType;
+  item_id: number;
+}

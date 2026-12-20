@@ -4,8 +4,15 @@ import React, { useRef, useMemo, useCallback, useState, useEffect } from 'react'
 import { useToccoStore } from '@/lib/store';
 import { useLanguage } from '@/lib/context/LanguageContext';
 import { Product } from '@/types';
-import { Tag, Sparkles, AlertCircle, RefreshCw, ShoppingBag, ArrowLeft, ArrowRight } from 'lucide-react';
-import { calculateProductPricing, isOfferActive } from '@/lib/offerUtils';
+import { Tag, Sparkles, AlertCircle, RefreshCw, Layers, Package, Calendar, ShoppingBag, ArrowLeft, ArrowRight } from 'lucide-react';
+import {
+  calculateProductPricing,
+  formatOfferBusinessDate,
+  isOfferActive,
+  resolveActiveBundles,
+  ResolvedBundleOffer,
+} from '@/lib/offerUtils';
+import SafeImage from '@/components/SafeImage';
 
 export interface DiscountedProductItem {
   product: Product;
@@ -14,7 +21,7 @@ export interface DiscountedProductItem {
   discountPercentage: number;
   savingsAmount: number;
   offerName?: string;
-  inStock: boolean;
+  endsAt?: string | null;
 }
 
 import { ProductCardImage } from '@/components/ProductCardImage';
@@ -30,8 +37,10 @@ export function SpecialOffersSection() {
     reloadOffers,
     isCatalogLoading,
     navigateTo,
+    addToCart,
   } = useToccoStore();
   const { t, isRtl, getName } = useLanguage();
+  const [addingBundleId, setAddingBundleId] = useState<number | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
@@ -75,7 +84,7 @@ export function SpecialOffersSection() {
           discountPercentage: pricing.discountPercentage,
           savingsAmount: pricing.savingsAmount,
           offerName: pricing.offerName,
-          inStock: product.inStock !== false,
+          endsAt: pricing.endsAt,
         });
       }
     });
@@ -83,6 +92,30 @@ export function SpecialOffersSection() {
     // Sort by highest discount percentage first
     return items.sort((a, b) => b.discountPercentage - a.discountPercentage);
   }, [products, activeOffers]);
+
+  const activeBundles = useMemo<ResolvedBundleOffer[]>(
+    () => resolveActiveBundles(offers || [], products || []),
+    [offers, products]
+  );
+
+  const handleAddBundle = async (bundle: ResolvedBundleOffer) => {
+    setAddingBundleId(bundle.offer.id);
+    try {
+      await addToCart({
+        productId: String(bundle.offer.id),
+        cartItemType: 'bundle',
+        isBundle: true,
+        bundleOfferId: bundle.offer.id,
+        productName: getName(bundle.offer),
+        productImage: bundle.items[0]?.product.images?.[0] || '',
+        unitPrice: bundle.bundlePrice,
+        selectedFinish: 'MATTE',
+        quantity: 1,
+      });
+    } finally {
+      setAddingBundleId(null);
+    }
+  };
 
   // Resolve category / subcategory label
   const getCategoryLabel = useCallback(
@@ -145,8 +178,8 @@ export function SpecialOffersSection() {
   // Loading state
   const isLoading = isCatalogLoading || isOffersLoading;
 
-  // If loading is complete and there are no real discounted products, hide section smoothly
-  if (!isLoading && discountedProducts.length === 0 && !offersError) {
+  // If loading is complete and there are no real discounted products or active bundles, hide section smoothly
+  if (!isLoading && discountedProducts.length === 0 && activeBundles.length === 0 && !offersError) {
     return null;
   }
 
@@ -177,15 +210,7 @@ export function SpecialOffersSection() {
 
           <button
             type="button"
-            onClick={() => {
-              if (typeof window !== 'undefined') {
-                const url = new URL(window.location.href);
-                url.searchParams.set('view', 'shop');
-                url.searchParams.set('offers', 'true');
-                window.history.pushState({}, '', url.toString());
-              }
-              navigateTo('shop');
-            }}
+            onClick={() => navigateTo('offers')}
             className="inline-flex items-center gap-2 self-start sm:self-end px-4 py-2 rounded-xl border border-[#94622D]/30 hover:border-[#94622D] bg-white hover:bg-[#94622D]/5 text-[#94622D] text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer shadow-2xs"
           >
             <span>{t('عرض جميع العروض', 'View All Offers')}</span>
@@ -249,9 +274,10 @@ export function SpecialOffersSection() {
                 </div>
               ))
             : discountedProducts.map((item) => {
-                const { product, originalPrice, discountedPrice, discountPercentage, savingsAmount, offerName, inStock } = item;
+                const { product, originalPrice, discountedPrice, discountPercentage, savingsAmount, offerName, endsAt } = item;
                 const categoryLabel = getCategoryLabel(product);
                 const primaryImage = product.images?.[0];
+                const endsFormatted = formatOfferBusinessDate(endsAt, isRtl ? 'ar-EG' : 'en-US');
 
                 return (
                   <article
@@ -290,20 +316,13 @@ export function SpecialOffersSection() {
                           {getName(product)}
                         </h3>
 
-                        {/* Inventory & Stock Badge */}
-                        <div className="mt-1 flex items-center gap-1.5 text-[10px] sm:text-[11px]">
-                          {inStock ? (
-                            <span className="text-[#3A704D] flex items-center gap-1 font-medium">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#3A704D] inline-block animate-pulse" />
-                              {t('متوفر في المعرض والمخزن', 'In Stock')}
-                            </span>
-                          ) : (
-                            <span className="text-[#8A796B] flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#8A796B] inline-block" />
-                              {t('نفد المخزون', 'Out of stock')}
-                            </span>
-                          )}
-                        </div>
+                        {/* Validity Date / Product Format */}
+                        {endsFormatted && (
+                          <div className="mt-1 flex items-center gap-1 text-[10px] sm:text-[11px] text-[#8A796B]">
+                            <Calendar className="w-3 h-3 text-[#94622D]" />
+                            <span>{t(`ساري حتى ${endsFormatted}`, `Ends ${endsFormatted}`)}</span>
+                          </div>
+                        )}
 
                         {/* Pricing Details */}
                         <div className="mt-2.5 pt-2 border-t border-[#F2ECE1]">
@@ -344,6 +363,147 @@ export function SpecialOffersSection() {
                 );
               })}
         </div>
+
+        {/* Fixed-Price Product Bundles Highlight */}
+        {!isLoading && activeBundles.length > 0 && (
+          <div className="mt-8 pt-6 border-t border-[#EAE3D8] space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-8 h-8 rounded-xl bg-[#241710] text-[#EED8BE] flex items-center justify-center shrink-0">
+                  <Layers className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold text-[#241710]">
+                    {t('باقات التوفير بسعر ثابت', 'Fixed-Price Value Bundles')}
+                  </h3>
+                  <p className="text-xs text-[#8A796B]">
+                    {t(
+                      'مجموعات منتقاة بسعر إجمالي موحد أقل من شراء القطع منفردة',
+                      'Curated multi-piece sets offered at one fixed discounted bundle price'
+                    )}
+                  </p>
+                </div>
+              </div>
+              {activeBundles.length > 2 && (
+                <button
+                  type="button"
+                  onClick={() => navigateTo('offers')}
+                  className="text-xs font-bold text-[#94622D] hover:underline self-start sm:self-center cursor-pointer"
+                >
+                  {t(`عرض كل الباقات (${activeBundles.length})`, `View all ${activeBundles.length} bundles`)}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+              {activeBundles.slice(0, 2).map((bundle) => {
+                const endsFormatted = formatOfferBusinessDate(
+                  bundle.offer.ends_at,
+                  isRtl ? 'ar-EG' : 'en-US'
+                );
+                const isAddingThis = addingBundleId === bundle.offer.id;
+
+                return (
+                  <article
+                    key={`home-bundle-${bundle.offer.id}`}
+                    className="bg-white rounded-2xl border border-[#EAE3D8] hover:border-[#94622D] shadow-xs hover:shadow-md transition-all duration-300 p-4 sm:p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#241710] text-[#EED8BE] text-[10px] font-bold">
+                            {t('باقة بسعر ثابت', 'Fixed Bundle')}
+                          </span>
+                          {bundle.savingsPercentage > 0 && (
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#94622D] text-white text-[10px] font-bold">
+                              -{bundle.savingsPercentage}%
+                            </span>
+                          )}
+                        </div>
+                        {endsFormatted && (
+                          <span className="text-[11px] text-[#8A796B] flex items-center gap-1">
+                            <Calendar className="w-3 h-3 text-[#94622D]" />
+                            <span>{t(`حتى ${endsFormatted}`, `Until ${endsFormatted}`)}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <h4 className="text-base font-bold text-[#241710]">
+                        {getName(bundle.offer)}
+                      </h4>
+
+                      <div className="flex flex-wrap gap-2">
+                        {bundle.items.map((line, i) => (
+                          <button
+                            key={`${bundle.offer.id}-thumb-${line.product.id}-${i}`}
+                            type="button"
+                            onClick={() => navigateTo('product', { productId: line.product.id })}
+                            className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#FAF8F5] hover:bg-[#F2E8D7] border border-[#EAE3D8] text-start transition-colors cursor-pointer"
+                          >
+                            <div className="relative w-8 h-8 rounded-lg overflow-hidden bg-white border border-[#EAE3D8] shrink-0 flex items-center justify-center">
+                              {line.product.images?.[0] ? (
+                                <SafeImage
+                                  src={line.product.images[0]}
+                                  alt={getName(line.product)}
+                                  fill
+                                  className="object-contain p-0.5"
+                                  referrerPolicy="no-referrer"
+                                />
+                              ) : (
+                                <Package className="w-3.5 h-3.5 text-[#8A796B]" />
+                              )}
+                            </div>
+                            <span className="text-[11px] font-semibold text-[#241710] max-w-[140px] truncate">
+                              {line.quantity > 1 ? `${line.quantity}× ` : ''}
+                              {getName(line.product)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-[#F2ECE1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-baseline gap-2 flex-wrap">
+                          <span className="text-lg sm:text-xl font-extrabold text-[#94622D]">
+                            {formatEgpPrice(bundle.bundlePrice)}
+                          </span>
+                          {bundle.originalTotal > bundle.bundlePrice && (
+                            <span className="text-xs text-[#8A796B] line-through">
+                              {formatEgpPrice(bundle.originalTotal)}
+                            </span>
+                          )}
+                        </div>
+                        {bundle.savingsAmount > 0 && (
+                          <span className="text-[11px] font-semibold text-[#3A704D]">
+                            {t(
+                              `وفّر ${formatEgpPrice(bundle.savingsAmount)}`,
+                              `Save ${formatEgpPrice(bundle.savingsAmount)}`
+                            )}
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isAddingThis}
+                        onClick={() => handleAddBundle(bundle)}
+                        className="px-4 py-2.5 rounded-xl bg-[#241710] hover:bg-[#3D291D] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 touch-manipulation min-h-[40px] cursor-pointer"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5 text-[#EED8BE]" />
+                        <span>
+                          {isAddingThis
+                            ? t('جاري الإضافة...', 'Adding...')
+                            : t('أضف الباقة للسلة', 'Add Bundle')}
+                        </span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

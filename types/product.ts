@@ -104,6 +104,7 @@ export type FinishOption = 'MATTE' | 'GLOSSY';
 
 export interface BackendCatalogSubcategory {
   id: number;
+  category_id?: number;
   name_ar: string;
   name_en: string;
 }
@@ -158,6 +159,7 @@ export interface BackendArwal {
 }
 
 export interface ArwalCreateRequest {
+  category_id?: number;
   subcategory_id: number;
   name_ar: string;
   name_en: string;
@@ -177,6 +179,7 @@ export interface ProductCreateRequest {
   description_ar?: string;
   description_en?: string;
   price?: string | number;
+  category_id?: number;
   subcategory_ids: number[];
   sizes?: ProductSizeInput[];
   size_ids?: number[];
@@ -199,6 +202,7 @@ export interface ProductUpdateRequest {
   description_ar?: string;
   description_en?: string;
   price?: string | number;
+  category_id?: number;
   subcategory_ids?: number[];
   sizes?: ProductSizeInput[];
   size_ids?: number[];

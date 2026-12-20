@@ -288,6 +288,22 @@ export default function Footer() {
             </button>
           </div>
         </div>
+
+        {/* Agentiknet Development Credit */}
+        <div className="mt-6 pt-5 border-t border-white/5 flex items-center justify-center text-center">
+          <p className="text-[11px] sm:text-xs text-[#8A796B] flex flex-wrap items-center justify-center gap-1.5">
+            <span>{t('تصميم وتطوير:', 'Crafted with care ·')}</span>
+            <a
+              href="https://www.agentiknet.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              dir="ltr"
+              className="text-[#C49F74] hover:text-[#EED8BE] font-semibold tracking-wide transition-colors underline-offset-4 hover:underline"
+            >
+              Designed &amp; Developed by Agentiknet
+            </a>
+          </p>
+        </div>
       </div>
     </footer>
   );

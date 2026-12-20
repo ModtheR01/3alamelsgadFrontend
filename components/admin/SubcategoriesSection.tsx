@@ -101,11 +101,7 @@ export default function SubcategoriesSection({
   // Helper to map category_id to Category object
   const getCategoryInfo = React.useCallback(
     (catId: number | string) => {
-      return categories.find(
-        (c, idx) =>
-          String(c.id) === String(catId) ||
-          idx + 1 === Number(catId)
-      );
+      return categories.find((c) => String(c.id) === String(catId));
     },
     [categories]
   );
@@ -129,11 +125,9 @@ export default function SubcategoriesSection({
   const subcategoriesByCategory = useMemo(() => {
     const map = new Map<string, { category: Category; subs: BackendSubcategory[] }>();
 
-    categories.forEach((cat, idx) => {
+    categories.forEach((cat) => {
       const matchingSubs = subcategories.filter(
-        (sub) =>
-          String(sub.category_id) === String(cat.id) ||
-          Number(sub.category_id) === idx + 1
+        (sub) => String(sub.category_id) === String(cat.id)
       );
 
       // Apply search / parent filters if active

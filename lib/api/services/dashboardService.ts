@@ -2,6 +2,8 @@ import { apiClient } from '../client';
 import {
   DashboardSettings,
   DashboardSettingsPatch,
+  NewArrivalsResponse,
+  NewArrivalUpdateEntry,
 } from '@/types/dashboard';
 
 export const dashboardService = {
@@ -11,5 +13,13 @@ export const dashboardService = {
 
   async updateSettings(data: DashboardSettingsPatch): Promise<DashboardSettings> {
     return apiClient.patch<DashboardSettings>('/dashboard/settings/', data);
+  },
+
+  async getNewArrivals(): Promise<NewArrivalsResponse> {
+    return apiClient.get<NewArrivalsResponse>('/dashboard/new-arrivals/');
+  },
+
+  async updateNewArrivals(items: NewArrivalUpdateEntry[]): Promise<NewArrivalsResponse> {
+    return apiClient.put<NewArrivalsResponse>('/dashboard/new-arrivals/', { items });
   },
 };
